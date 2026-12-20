@@ -9,6 +9,14 @@ type CookieToSet = { name: string; value: string; options: CookieOptions };
  * Postgres — this is only the coarse "are you allowed in this door" check.
  */
 export async function middleware(request: NextRequest) {
+  const { pathname } = request.nextUrl;
+  const guarded = ["/tutor", "/parent", "/admin"];
+  const needsAuth = guarded.some((p) => pathname.startsWith(p));
+
+  if (!needsAuth) {
+    return NextResponse.next({ request });
+  }
+
   let response = NextResponse.next({ request });
 
   const supabase = createServerClient(
@@ -36,11 +44,7 @@ export async function middleware(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  const { pathname } = request.nextUrl;
-  const guarded = ["/tutor", "/parent", "/admin"];
-  const needsAuth = guarded.some((p) => pathname.startsWith(p));
-
-  if (needsAuth && !user) {
+  if (!user) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
     url.searchParams.set("next", pathname);
@@ -50,7 +54,7 @@ export async function middleware(request: NextRequest) {
   // Coarse role gate — keep each role in its own area. The real row-level
   // guard is RLS in Postgres (is_admin() reads the profiles table), so this
   // only needs the role from the user's metadata.
-  if (needsAuth && user) {
+  if (user) {
     const role = (user.app_metadata?.role ?? user.user_metadata?.role) as
       | string
       | undefined;
@@ -87,7 +91,8 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
-  ],
+  // Only run middleware on the role-scoped areas. Public pages (home,
+  // marketing, login) are deliberately excluded so they never invoke the
+  // Supabase auth call and can't time out.
+  matcher: ["/tutor/:path*", "/parent/:path*", "/admin/:path*"],
 };
