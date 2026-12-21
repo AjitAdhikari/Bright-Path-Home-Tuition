@@ -26,7 +26,7 @@ const sections = [
   ],
   [
     "Your choices",
-    "You can ask us to update or delete your information at any time by contacting hello@setu.com.np.",
+    "You can ask us to update or delete your information at any time by contacting hello@brightpath.edu.np.",
   ],
 ];
 

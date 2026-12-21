@@ -2,6 +2,20 @@ import "server-only";
 import nodemailer, { type Transporter } from "nodemailer";
 import { SITE } from "@/lib/constants";
 import { createAdminClient } from "@/lib/supabase/server";
+import { npr } from "@/lib/utils";
+import {
+  type AssignedTutorProfile,
+  tutorTopQualification,
+  tutorSubjectsSummary,
+  tutorGradesSummary,
+  tutorAreasSummary,
+  tutorAvailabilitySummary,
+  tutorModeSummary,
+  tutorFee,
+  tutorVerificationLabel,
+  tutorDocumentSummary,
+  cleanField,
+} from "@/lib/notify/tutor-profile";
 
 /**
  * Transactional email over SMTP (via nodemailer). Every send is logged to
@@ -61,7 +75,9 @@ export type EmailTemplate =
   | "application_received"
   | "application_approved"
   | "application_changes_requested"
-  | "application_rejected";
+  | "application_rejected"
+  | "tutor_assigned"
+  | "tutor_replaced";
 
 type SendArgs = {
   to: string;
@@ -207,6 +223,162 @@ export function applicationRejectedEmail(name: string, reason?: string) {
       review, we are unable to approve your application at this time.</p>
       ${reason ? `<blockquote style="border-left:3px solid #b4322b;margin:16px 0;padding:8px 16px;color:#45505f;background:#fbf3f2">${escapeHtml(reason)}</blockquote>` : ""}
       <p>You are welcome to apply again in the future.</p>
+    `),
+  };
+}
+
+/**
+ * The complete, professional "your tutor has been assigned" email. Renders a
+ * clean profile-card layout from authoritative DB data. Missing optional
+ * fields are omitted (no blanks or placeholders). Document rows show the
+ * NAME + verification only — never a link to a private file. The CTA points at
+ * the authenticated parent dashboard, not a public URL.
+ */
+export function tutorAssignedEmail(opts: {
+  parentName: string;
+  profile: AssignedTutorProfile;
+  requirement: {
+    ref: string;
+    grade: string | null;
+    subjects: string | null;
+    area: string | null;
+    mode: string | null;
+  };
+  dashboardUrl: string;
+  replacement?: boolean;
+}) {
+  const { parentName, profile: p, requirement, dashboardUrl, replacement } = opts;
+  const e = escapeHtml;
+
+  const row = (label: string, value: string | null | undefined) =>
+    value && String(value).trim()
+      ? `<tr>
+          <td style="padding:6px 12px 6px 0;color:#5a6676;vertical-align:top;white-space:nowrap">${e(label)}</td>
+          <td style="padding:6px 0;color:#19222f;font-weight:600">${e(String(value))}</td>
+        </tr>`
+      : "";
+
+  const fee = tutorFee(p);
+  const experience =
+    p.experience_years != null && p.experience_years > 0
+      ? `${p.experience_years} year${p.experience_years === 1 ? "" : "s"}`
+      : null;
+
+  const profileRows = [
+    row("Name", p.full_name),
+    row("Qualification", tutorTopQualification(p)),
+    row("Experience", experience),
+    row("Subjects", tutorSubjectsSummary(p)),
+    row("Classes / levels", tutorGradesSummary(p)),
+    row("Teaching area", tutorAreasSummary(p)),
+    row("Mode", tutorModeSummary(p)),
+    row("Availability", tutorAvailabilitySummary(p)),
+    row("Expected monthly fee", fee != null ? npr(fee) : null),
+    row("Languages", cleanField(p.languages)),
+  ]
+    .filter(Boolean)
+    .join("");
+
+  const verified = p.verification_status === "approved";
+  const verifyBadge = `<span style="display:inline-block;padding:3px 10px;border-radius:6px;font-size:12px;font-weight:700;${
+    verified ? "background:#e7f6ee;color:#1a7f46" : "background:#fdf6e8;color:#9a6b12"
+  }">${e(tutorVerificationLabel(p))}</span>`;
+
+  const extraQuals = p.qualifications
+    .slice(1)
+    .map((q) =>
+      [cleanField(q.level), cleanField(q.major) ?? cleanField(q.faculty), cleanField(q.institution)]
+        .filter(Boolean)
+        .join(" — ")
+    )
+    .filter(Boolean);
+  const qualsBlock = extraQuals.length
+    ? `<p style="margin:16px 0 4px;font-weight:700;color:#17284d">Other qualifications</p>
+       <ul style="margin:0;padding-left:18px;color:#45505f">${extraQuals
+         .map((q) => `<li>${e(q)}</li>`)
+         .join("")}</ul>`
+    : "";
+
+  const expBlock = p.experiences.length
+    ? `<p style="margin:16px 0 4px;font-weight:700;color:#17284d">Teaching experience</p>
+       <ul style="margin:0;padding-left:18px;color:#45505f">${p.experiences
+         .map((x) => {
+           const head = [cleanField(x.role), cleanField(x.institution)].filter(Boolean).join(" @ ");
+           const detail = [cleanField(x.subjects), cleanField(x.classes)].filter(Boolean).join(" · ");
+           return `<li>${e([head, detail].filter(Boolean).join(" — ")) || "Experience on file"}</li>`;
+         })
+         .join("")}</ul>`
+    : "";
+
+  const docs = tutorDocumentSummary(p);
+  const docsBlock = docs.length
+    ? `<p style="margin:16px 0 4px;font-weight:700;color:#17284d">Documents on file</p>
+       <ul style="margin:0;padding-left:18px;color:#45505f">${docs
+         .map(
+           (d) =>
+             `<li>${e(d.label)} ${
+               d.verified
+                 ? '<span style="color:#1a7f46;font-weight:600">(verified)</span>'
+                 : '<span style="color:#9a6b12">(submitted)</span>'
+             }</li>`
+         )
+         .join("")}</ul>
+       <p style="margin:6px 0 0;font-size:12px;color:#8a94a3">For privacy, documents are reviewed by our team and are not attached to this email.</p>`
+    : "";
+
+  const bio = cleanField(p.teaching_approach) ?? cleanField(p.bio);
+  const bioBlock = bio
+    ? `<p style="margin:16px 0 4px;font-weight:700;color:#17284d">About the tutor</p>
+       <p style="margin:0;color:#45505f">${e(bio)}</p>`
+    : "";
+
+  const reqRows = [
+    row("Requirement no.", `#${requirement.ref}`),
+    row("Student grade", requirement.grade),
+    row("Subjects", requirement.subjects),
+    row("Teaching area", requirement.area),
+    row("Mode", requirement.mode ? requirement.mode[0].toUpperCase() + requirement.mode.slice(1) : null),
+  ]
+    .filter(Boolean)
+    .join("");
+
+  return {
+    subject: replacement
+      ? "Your Home Tutor Has Been Updated – Bright Path Home Tuition"
+      : "Your Home Tutor Has Been Assigned – Bright Path Home Tuition",
+    html: shell(`
+      <p>Dear ${e(parentName || "Parent")},</p>
+      <p>${
+        replacement
+          ? `We have assigned a <strong>new tutor</strong> for your tuition requirement with ${SITE.fullName}.`
+          : `We are pleased to inform you that ${SITE.fullName} has assigned a suitable tutor for your tuition requirement.`
+      }</p>
+      <p>Our team has reviewed the tutor's profile and relevant qualifications. Please review the tutor details below.</p>
+
+      ${
+        reqRows
+          ? `<div style="margin:16px 0;padding:12px 16px;background:#f5f7fb;border-radius:10px">
+               <p style="margin:0 0 6px;font-weight:700;color:#17284d">Your requirement</p>
+               <table style="border-collapse:collapse;font-size:14px">${reqRows}</table>
+             </div>`
+          : ""
+      }
+
+      <div style="margin:16px 0;border:1px solid #e3e8f0;border-radius:12px;padding:16px">
+        <div style="margin:0 0 8px">${verifyBadge}</div>
+        <table style="border-collapse:collapse;font-size:14px;width:100%">${profileRows}</table>
+        ${qualsBlock}
+        ${expBlock}
+        ${bioBlock}
+        ${docsBlock}
+      </div>
+
+      <p style="margin:18px 0 4px;font-weight:700;color:#17284d">Next steps</p>
+      <p style="margin:0 0 16px;color:#45505f">Review the full profile in your dashboard. When you're ready, we'll arrange a free demo class. After the demo, you pay the first month to confirm regular classes.</p>
+
+      <p><a href="${dashboardUrl}" style="display:inline-block;background:#17284d;color:#fff;padding:11px 22px;border-radius:8px;text-decoration:none;font-weight:600">View Assignment Details</a></p>
+
+      <p style="margin-top:18px;color:#5a6676;font-size:13px">Questions about your tutor? Contact ${SITE.fullName} on WhatsApp at ${e(SITE.whatsapp)} or simply reply to this email.</p>
     `),
   };
 }

@@ -52,13 +52,13 @@ export default function AboutPage() {
             </div>
           </a>
           <a
-            href="mailto:hello@setu.com.np"
+            href="mailto:hello@brightpath.edu.np"
             className="flex items-center gap-3 rounded-xl border border-ink-200 p-4 transition-colors hover:border-brand-400"
           >
             <span className="grid h-10 w-10 place-items-center rounded-full bg-brand-100 text-brand-700">✉️</span>
             <div>
               <p className="text-sm font-semibold text-ink-900">Email</p>
-              <p className="text-sm text-ink-500">hello@setu.com.np</p>
+              <p className="text-sm text-ink-500">hello@brightpath.edu.np</p>
             </div>
           </a>
         </div>

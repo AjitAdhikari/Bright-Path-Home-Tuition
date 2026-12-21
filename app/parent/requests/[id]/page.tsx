@@ -7,6 +7,8 @@ import { SITE, type CaseStatus } from "@/lib/constants";
 import type { MatchedTutor } from "@/app/(public)/find-tutor/actions";
 import { cn, npr, prettyDate } from "@/lib/utils";
 import { RequestSteps } from "../../RequestSteps";
+import { AssignedTutorCard } from "./AssignedTutorCard";
+import type { AssignedTutorProfile } from "@/lib/notify/tutor-profile";
 import {
   loadParentWork,
   requestTitle,
@@ -37,6 +39,13 @@ export default async function ParentRequestDetail({
   const ref = id.slice(0, 8).toUpperCase();
   const shared = tutors.filter((t) => t.requestId === id && t.status !== "declined");
   const tuition = tuitions.find((t) => t.requestId === id && t.status === "active") ?? tuitions.find((t) => t.requestId === id);
+
+  // The assigned ("chosen") tutor's complete, parent-safe profile, if any.
+  const { data: assignedData } = await supabase.rpc(
+    "assigned_tutor_profile" as never,
+    { p_request: id } as never
+  );
+  const assigned = assignedData as AssignedTutorProfile | null;
 
   // Other approved tutors who fit, minus the ones already shared.
   const { data: matchData } = await supabase.rpc("match_tutors" as never, { p_request: id } as never);
@@ -82,6 +91,14 @@ export default async function ParentRequestDetail({
 
       <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_300px] lg:gap-8">
         <div className="min-w-0 space-y-10">
+          {/* Assigned tutor — the complete profile, once a tutor is chosen */}
+          {assigned && (
+            <section>
+              <h3 className="mb-3 text-sm font-semibold text-foreground">My assigned tutor</h3>
+              <AssignedTutorCard profile={assigned} requestRef={ref} />
+            </section>
+          )}
+
           {/* Shared tutors */}
           <section>
             <h3 className="mb-3 text-sm font-semibold text-foreground">Tutors we&apos;ve shared with you</h3>

@@ -10,6 +10,7 @@ import {
 import { npr, prettyDate } from "@/lib/utils";
 import type { MatchedTutor } from "@/app/(public)/find-tutor/actions";
 import { updateCaseStatus, addCaseNote, shareTutors } from "./actions";
+import { AssignmentPanel, type PanelMatch, type PanelDelivery } from "./AssignmentPanel";
 
 type RequestRow = {
   id: string;
@@ -63,6 +64,88 @@ export default async function CaseDetail({
     .map((r) => r.subjects?.name)
     .filter(Boolean)
     .join(", ");
+
+  // ── Shared matches + assignment state (for the AssignmentPanel) ──
+  const { data: smData } = await supabase
+    .from("matches")
+    .select("id, tutor_id, status, proposed_fee, created_at")
+    .eq("request_id", id)
+    .order("created_at", { ascending: true });
+  const sharedMatches = (smData ?? []) as {
+    id: string;
+    tutor_id: string;
+    status: string;
+    proposed_fee: number | null;
+    created_at: string;
+  }[];
+
+  const tutorIds = [...new Set(sharedMatches.map((m) => m.tutor_id))];
+  const tutorInfo = new Map<
+    string,
+    { name: string; verified: boolean; exp: number; education: string | null }
+  >();
+  if (tutorIds.length) {
+    const { data: tpData } = await supabase
+      .from("tutor_profiles")
+      .select("user_id, verification_status, experience_years, education, profiles(full_name)")
+      .in("user_id", tutorIds);
+    for (const row of (tpData ?? []) as Array<{
+      user_id: string;
+      verification_status: string | null;
+      experience_years: number | null;
+      education: string | null;
+      profiles: { full_name: string } | null;
+    }>) {
+      tutorInfo.set(row.user_id, {
+        name: row.profiles?.full_name ?? "Tutor",
+        verified: row.verification_status === "approved",
+        exp: Number(row.experience_years ?? 0),
+        education: row.education,
+      });
+    }
+  }
+
+  const { data: delivData } = await supabase
+    .from("notification_deliveries")
+    .select("channel, type, status, attempt_count, error, sent_at, match_id")
+    .eq("request_id", id);
+  const allDeliveries = (delivData ?? []) as Array<PanelDelivery & { match_id: string }>;
+
+  const chosen = sharedMatches.find((m) => m.status === "chosen") ?? null;
+  const panelMatches: PanelMatch[] = sharedMatches.map((m) => {
+    const info = tutorInfo.get(m.tutor_id);
+    const summary =
+      [
+        info?.education,
+        info?.exp ? `${info.exp} yrs` : null,
+        m.proposed_fee != null ? `${npr(Number(m.proposed_fee))}/mo` : null,
+      ]
+        .filter(Boolean)
+        .join(" · ") || "Shared tutor";
+    return {
+      matchId: m.id,
+      tutorId: m.tutor_id,
+      name: info?.name ?? "Tutor",
+      summary,
+      verified: Boolean(info?.verified),
+      proposedFee: m.proposed_fee != null ? Number(m.proposed_fee) : null,
+      status: m.status,
+      isChosen: m.status === "chosen",
+    };
+  });
+  const deliveries: PanelDelivery[] = chosen
+    ? allDeliveries
+        .filter((d) => d.match_id === chosen.id)
+        .map(({ channel, type, status, attempt_count, error, sent_at }) => ({
+          channel,
+          type,
+          status,
+          attempt_count,
+          error,
+          sent_at,
+        }))
+    : [];
+  const notificationType = deliveries[0]?.type ?? "tutor_assigned";
 
   return (
     <div className="grid gap-6 lg:grid-cols-[1.4fr_1fr]">
@@ -170,6 +253,21 @@ export default async function CaseDetail({
             </form>
           )}
         </Card>
+
+        <AssignmentPanel
+          requestId={id}
+          parentName={request.contact_name}
+          requirement={{
+            ref: id.slice(0, 8).toUpperCase(),
+            grade: request.child_grade,
+            subjects,
+            mode: request.mode,
+          }}
+          matches={panelMatches}
+          chosenMatchId={chosen?.id ?? null}
+          deliveries={deliveries}
+          notificationType={notificationType}
+        />
       </div>
 
       <div className="space-y-6">
