@@ -1,8 +1,8 @@
 {
-  "name": "setu",
+  "name": "bright-path",
   "version": "0.1.0",
   "private": true,
-  "description": "Setu — a trusted bridge between parents and verified home tutors in Nepal.",
+  "description": "Bright Path — a trusted bridge between parents and verified home tutors in Nepal.",
   "scripts": {
     "dev": "next dev",
     "dev:clean": "node -e \"require('fs').rmSync('.next',{recursive:true,force:true})\" && next dev",

@@ -1,8 +1,8 @@
-# Setu — Home Tuition Matching Platform
+# Bright Path — Home Tuition Matching Platform
 
-> **Setu** (सेतु, "bridge") is a trusted bridge between parents and verified
+> **Bright Path** is a trusted bridge between parents and verified
 > home tutors in Nepal. Parents post what their child needs, a real person
-> verifies and matches them with background-checked tutors, and Setu earns a
+> verifies and matches them with background-checked tutors, and Bright Path earns a
 > one-time commission when a tuition is confirmed.
 
 Built with **Next.js (App Router)** + **Supabase** (Postgres, Auth, Storage,

@@ -1,5 +1,5 @@
 -- ╔══════════════════════════════════════════════════════════════════╗
--- ║ Setu / Bright Path — complete database setup (single clean file).   ║
+-- ║ Bright Path — complete database setup (single clean file).          ║
 -- ║                                                                     ║
 -- ║ Sections:                                                           ║
 -- ║   1. Extensions            6. Storage buckets + policies            ║
