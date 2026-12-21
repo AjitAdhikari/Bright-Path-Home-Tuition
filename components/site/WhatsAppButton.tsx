@@ -2,7 +2,7 @@ import { SITE } from "@/lib/constants";
 
 export function WhatsAppButton() {
   const href = `https://wa.me/${SITE.whatsapp}?text=${encodeURIComponent(
-    "Hi Setu, I'd like help finding a tutor."
+    "Hi Bright Path, I'd like help finding a tutor."
   )}`;
   return (
     <a
