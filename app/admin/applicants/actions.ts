@@ -160,14 +160,20 @@ export async function approveApplicant(formData: FormData): Promise<void> {
     })
     .eq("id", id);
 
-  // 6. Email a set-password link.
   let link = `${siteUrl()}/login`;
   const { data: linkData } = await admin.auth.admin.generateLink({
     type: "recovery",
     email: a.email,
     options: { redirectTo: `${siteUrl()}/reset-password` },
   });
-  if (linkData?.properties?.action_link) link = linkData.properties.action_link;
+  const hashedToken = linkData?.properties?.hashed_token;
+  if (hashedToken) {
+    link = `${siteUrl()}/reset-password?token_hash=${encodeURIComponent(
+      hashedToken
+    )}&type=recovery`;
+  } else if (linkData?.properties?.action_link) {
+    link = linkData.properties.action_link;
+  }
 
   const mail = applicationApprovedEmail(a.full_name, link);
   const sent = await sendEmail({

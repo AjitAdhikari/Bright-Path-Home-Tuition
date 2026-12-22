@@ -46,8 +46,25 @@ export function ResetPasswordForm() {
         return;
       }
 
-      // 2. PKCE links come back as ?code=…; exchange it for a session. (Hash
-      //    token links are handled automatically by detectSessionInUrl.)
+      const tokenHash = query.get("token_hash");
+      const type = query.get("type");
+      if (tokenHash) {
+        const { error: otpErr } = await supabase.auth.verifyOtp({
+          token_hash: tokenHash,
+          type: (type as "recovery") ?? "recovery",
+        });
+        if (otpErr) {
+          setError(
+            "This link has expired or was already used. Request a new one below."
+          );
+          setReady(true);
+          return;
+        }
+        const { data } = await supabase.auth.getSession();
+        if (data.session) setHasSession(true);
+        setReady(true);
+        return;
+      }
       const code = query.get("code");
       if (code) {
         const { error: exErr } =
@@ -61,7 +78,7 @@ export function ResetPasswordForm() {
         }
       }
 
-      // 3. Whatever route we took, check whether a session now exists.
+      // 4. Whatever route we took, check whether a session now exists.
       const { data } = await supabase.auth.getSession();
       if (data.session) setHasSession(true);
       setReady(true);
