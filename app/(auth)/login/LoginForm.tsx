@@ -7,6 +7,7 @@ import { Eye, EyeOff } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/Button";
 import { Label, Input } from "@/components/ui/Field";
+import { SITE } from "@/lib/constants";
 
 export function LoginForm() {
   const router = useRouter();
@@ -97,7 +98,7 @@ export function LoginForm() {
       <p className="text-center text-xs text-muted-foreground">
         Trouble signing in? Message us on{" "}
         <a
-          href="https://wa.me/9779704121935"
+          href={`https://wa.me/${SITE.whatsapp}`}
           target="_blank"
           rel="noopener noreferrer"
           className="font-semibold text-primary hover:underline"
