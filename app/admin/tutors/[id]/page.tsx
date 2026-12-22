@@ -58,7 +58,7 @@ export default async function TutorApplicationDetail({
       supabase
         .from("tutor_profiles")
         .select(
-          "education, experience_years, verification_status, profiles(full_name, email, phone)"
+          "education, experience_years, verification_status, profiles!tutor_profiles_user_id_fkey(full_name, email, phone)"
         )
         .eq("user_id", id)
         .maybeSingle(),
@@ -87,24 +87,14 @@ export default async function TutorApplicationDetail({
     | null;
   const docs = (docData ?? []) as DocRow[];
 
-  // Admins may read every object in the private bucket (storage RLS), so we can
-  // mint short-lived signed URLs for inline preview and forced download.
+  // Admin-only document route: re-checks the admin on every open and streams
+  // the file from the private bucket, so a copied link never works logged out.
   const preview = new Map<string, string>();
   const download = new Map<string, string>();
-  await Promise.all(
-    docs.map(async (d) => {
-      const [{ data: p }, { data: dl }] = await Promise.all([
-        supabase.storage.from("tutor-documents").createSignedUrl(d.storage_path, 60 * 60),
-        supabase.storage
-          .from("tutor-documents")
-          .createSignedUrl(d.storage_path, 60 * 60, {
-            download: d.file_name ?? true,
-          }),
-      ]);
-      if (p?.signedUrl) preview.set(d.id, p.signedUrl);
-      if (dl?.signedUrl) download.set(d.id, dl.signedUrl);
-    })
-  );
+  for (const d of docs) {
+    preview.set(d.id, `/admin/documents/tutor/${d.id}`);
+    download.set(d.id, `/admin/documents/tutor/${d.id}?download=1`);
+  }
 
   const name = profile?.profiles?.full_name ?? "Tutor";
   const byType = (t: string) => docs.filter((d) => d.doc_type === t);
@@ -284,3 +274,6 @@ function DocList({
     </ul>
   );
 }
+
+/** Tab title: "Tutor · Admin · Bright Path" (template in app/admin/layout.tsx). */
+export const metadata: import("next").Metadata = { title: "Tutor" };

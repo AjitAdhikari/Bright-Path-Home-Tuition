@@ -43,12 +43,17 @@ function initials(name: string) {
 
 export default async function TutorApprovals() {
   const supabase = await createClient();
-  const { data } = await supabase
+  // tutor_profiles has TWO foreign keys to profiles (user_id, verified_by), so
+  // the embed must name one. A bare profiles(...) made PostgREST return an
+  // error, which this page used to show as "0 tutors" (QA ADM-03).
+  const { data, error } = await supabase
     .from("tutor_profiles")
     .select(
-      "user_id, education, experience_years, verification_status, rating_avg, profiles(full_name)"
+      "user_id, education, experience_years, verification_status, rating_avg, profiles!tutor_profiles_user_id_fkey(full_name)"
     )
     .order("created_at", { ascending: false });
+  // Fail loudly instead of rendering an empty list that looks like real data.
+  if (error) throw new Error(`Could not load tutors: ${error.message}`);
 
   const tutors = (data ?? []) as TutorRow[];
   const pending = tutors.filter((t) =>
@@ -184,3 +189,6 @@ function Stat({
     </div>
   );
 }
+
+/** Tab title: "Tutor approvals · Admin · Bright Path" (template in app/admin/layout.tsx). */
+export const metadata: import("next").Metadata = { title: "Tutor approvals" };

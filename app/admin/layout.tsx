@@ -1,6 +1,14 @@
 import { DashboardShell, type NavGroup } from "@/components/dashboard/Shell";
 import { createClient } from "@/lib/supabase/server";
 import { getAdminSidebarCounts } from "@/lib/lookups";
+import type { Metadata } from "next";
+
+// Every admin page sets a short title ("Cases") that becomes
+// "Cases · Admin · Bright Path". They all used to show the home page title.
+export const metadata: Metadata = {
+  title: { template: "%s · Admin · Bright Path", absolute: "Admin · Bright Path" },
+  robots: { index: false, follow: false },
+};
 
 export default async function AdminLayout({
   children,

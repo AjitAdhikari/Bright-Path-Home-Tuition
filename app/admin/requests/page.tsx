@@ -24,6 +24,7 @@ type CaseRow = {
   status: CaseStatus;
   created_at: string;
   area: { name: string } | null;
+  area_text: string | null;
 };
 
 export default async function AdminRequests({
@@ -39,7 +40,7 @@ export default async function AdminRequests({
   let query = supabase
     .from("requests")
     .select(
-      "id, contact_name, child_grade, board, budget, status, created_at, area:areas(name)",
+      "id, contact_name, child_grade, board, budget, status, created_at, area_text, area:areas(name)",
       { count: "exact" }
     )
     .order("created_at", { ascending: false })
@@ -87,7 +88,7 @@ export default async function AdminRequests({
       key: "area",
       header: "Area",
       cell: (r) => (
-        <span className="text-muted-foreground">{r.area?.name ?? "—"}</span>
+        <span className="text-muted-foreground">{r.area_text || r.area?.name || "—"}</span>
       ),
     },
     {
@@ -175,3 +176,6 @@ export default async function AdminRequests({
     </div>
   );
 }
+
+/** Tab title: "Cases · Admin · Bright Path" (template in app/admin/layout.tsx). */
+export const metadata: import("next").Metadata = { title: "Cases" };

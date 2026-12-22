@@ -93,20 +93,16 @@ export default async function ApplicantDetail({
   if (!a) notFound();
   const docs = (dData ?? []) as DocRow[];
 
+  // Admin-only document route: re-checks the admin on every open and streams
+  // the file from the private bucket, so a copied link never works logged out.
+  // (Signed storage URLs used to be minted here; they silently failed for
+  // approved applicants whose files had been moved — QA ADM-02.)
   const preview = new Map<string, string>();
   const download = new Map<string, string>();
-  await Promise.all(
-    docs.map(async (d) => {
-      const [{ data: p }, { data: dl }] = await Promise.all([
-        supabase.storage.from("tutor-documents").createSignedUrl(d.storage_path, 3600),
-        supabase.storage
-          .from("tutor-documents")
-          .createSignedUrl(d.storage_path, 3600, { download: d.file_name ?? true }),
-      ]);
-      if (p?.signedUrl) preview.set(d.id, p.signedUrl);
-      if (dl?.signedUrl) download.set(d.id, dl.signedUrl);
-    })
-  );
+  for (const d of docs) {
+    preview.set(d.id, `/admin/documents/applicant/${d.id}`);
+    download.set(d.id, `/admin/documents/applicant/${d.id}?download=1`);
+  }
 
   const byType = (t: string) => docs.filter((d) => d.doc_type === t);
   const known = new Set(DOC_TYPES.map((d) => d.type));
@@ -368,3 +364,6 @@ function DocList({
     </ul>
   );
 }
+
+/** Tab title: "Application · Admin · Bright Path" (template in app/admin/layout.tsx). */
+export const metadata: import("next").Metadata = { title: "Application" };

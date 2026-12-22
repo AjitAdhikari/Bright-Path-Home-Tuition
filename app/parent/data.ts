@@ -72,7 +72,7 @@ export async function loadParentWork(supabase: Supabase, uid: string) {
   const [{ data: reqRows }, areaName] = await Promise.all([
     supabase
       .from("requests")
-      .select("id, child_grade, board, area_id, mode, budget, status, created_at, request_subjects(subjects(name))")
+      .select("id, child_grade, board, area_id, area_text, mode, budget, status, created_at, request_subjects(subjects(name))")
       .eq("parent_id", uid)
       .order("created_at", { ascending: false }),
     getAreaMap(),
@@ -84,6 +84,7 @@ export async function loadParentWork(supabase: Supabase, uid: string) {
       child_grade: string;
       board: string | null;
       area_id: number | null;
+      area_text: string | null;
       mode: "home" | "online";
       budget: number | null;
       status: CaseStatus;
@@ -95,7 +96,7 @@ export async function loadParentWork(supabase: Supabase, uid: string) {
     grade: r.child_grade,
     board: r.board,
     subjects: (r.request_subjects ?? []).map((s) => s.subjects?.name).filter((s): s is string => !!s),
-    area: r.area_id != null ? areaName.get(r.area_id) ?? null : null,
+    area: r.area_text || (r.area_id != null ? areaName.get(r.area_id) ?? null : null),
     mode: r.mode,
     budget: r.budget != null ? Number(r.budget) : null,
     status: r.status,

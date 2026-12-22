@@ -1,3 +1,4 @@
+import { COMMISSION, COMMISSION_PERCENT } from "@/lib/constants";
 import { Figures } from "@/components/dashboard/Figures";
 import { Badge } from "@/components/ui/Card";
 import { createClient } from "@/lib/supabase/server";
@@ -76,7 +77,10 @@ export default async function Earnings() {
           <h3 className="mb-3 font-semibold text-foreground">How payouts work</h3>
           <ol className="space-y-3 border-l border-border pl-4 text-muted-foreground">
             <li>Bright Path collects the first month&apos;s fee from the parent.</li>
-            <li>After the classes are taught, we release your 50% share.</li>
+            <li>
+              After the classes are taught, we release the month&apos;s fee minus our
+              one-time commission ({COMMISSION_PERCENT}% + NPR {COMMISSION.flatNpr}).
+            </li>
             <li>From month two, parents pay you directly.</li>
           </ol>
         </aside>

@@ -203,7 +203,35 @@ export const TIME_SLOTS = ["Morning", "Day", "Evening"] as const;
 export const MODES = ["Home", "Online"] as const;
 export const GENDER_PREF = ["Any", "Male", "Female"] as const;
 
-export const COMMISSION_RATE = 0.5; // 50% of the first month
+/**
+ * Bright Path's one-time commission, agreed by the tutor in the Teacher
+ * Agreement (step 4 of Become a tutor): 30% of the first month's fee plus a
+ * flat NPR 200, kept from the first month. Every page that states the
+ * commission (Fees, worked example, agreement, tutor dashboard) reads it here.
+ */
+export const COMMISSION = { rate: 0.3, flatNpr: 200 } as const;
+
+/** Commission on a monthly fee, in whole rupees. 8,000 → 2,600. */
+export function commissionFor(monthlyFee: number) {
+  return Math.round(monthlyFee * COMMISSION.rate) + COMMISSION.flatNpr;
+}
+
+/** "30% of the first month's fee + NPR 200" */
+export const COMMISSION_PERCENT = Math.round(COMMISSION.rate * 100);
+
+/**
+ * LEGACY — still read by the online payment flow (admin "confirm tuition" →
+ * tuitions.commission_rate → /api/payments/initiate), which charges the parent
+ * monthly_fee × rate. Left at 0.5 on purpose: changing what the payment code
+ * charges needs its own decision. See the QA-fix summary. Do not use for copy.
+ */
+export const COMMISSION_RATE = 0.5;
+
+/** One prefilled WhatsApp greeting, used by the floating button and About page. */
+export const WHATSAPP_GREETING = "Hi Bright Path, I'd like help finding a tutor.";
+export function whatsappHref(text: string = WHATSAPP_GREETING) {
+  return `https://wa.me/${SITE.whatsapp}?text=${encodeURIComponent(text)}`;
+}
 
 export const AGREEMENT_VERSION = "bpht-teacher-v1";
 

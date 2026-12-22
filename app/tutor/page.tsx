@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Check, Star, ArrowUpRight } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { Figures } from "@/components/dashboard/Figures";
-import { SITE } from "@/lib/constants";
+import { SITE, COMMISSION, COMMISSION_PERCENT } from "@/lib/constants";
 import { cn, npr } from "@/lib/utils";
 import { loadTutorWork, describeRequest, ktmDay, TZ, type Lead } from "./data";
 
@@ -344,8 +344,9 @@ export default async function TutorHome() {
               <dd className="font-semibold tabular-nums text-foreground">{npr(pendingOut)}</dd>
             </dl>
             <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
-              We collect the first month from the parent and release your 50% once those
-              classes are taught. After that, parents pay you directly.
+              We collect the first month from the parent and, once those classes are
+              taught, release it minus our one-time commission ({COMMISSION_PERCENT}% + NPR{" "}
+              {COMMISSION.flatNpr}). After that, parents pay you directly.
             </p>
             <Link href="/tutor/earnings" className="mt-2 inline-block text-secondary hover:underline">
               Earnings history
