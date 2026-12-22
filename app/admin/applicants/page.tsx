@@ -163,3 +163,6 @@ export default async function ApplicantsPage({
     </div>
   );
 }
+
+/** Tab title: "Applications · Admin · Bright Path" (template in app/admin/layout.tsx). */
+export const metadata: import("next").Metadata = { title: "Applications" };

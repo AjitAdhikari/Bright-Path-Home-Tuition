@@ -1,7 +1,7 @@
 "use client";
 
 import { ShieldCheck } from "lucide-react";
-import { SITE } from "@/lib/constants";
+import { SITE, COMMISSION, COMMISSION_PERCENT } from "@/lib/constants";
 
 /** Format a date as MM/DD/YYYY (the format the agreement specifies). */
 export function formatAgreementDate(d: Date): string {
@@ -97,7 +97,9 @@ export function AgreementDocument({
         <p className="mt-2">
           The Applicant agrees to pay a commission of{" "}
           <strong className="rounded bg-primary/10 px-1 font-semibold text-foreground">
-            30% of the first month&apos;s tuition fee + NPR 200 (30% + 200)
+            {/* From COMMISSION (lib/constants.ts), shared with the Fees page. */}
+            {COMMISSION_PERCENT}% of the first month&apos;s tuition fee + NPR {COMMISSION.flatNpr} (
+            {COMMISSION_PERCENT}% + {COMMISSION.flatNpr})
           </strong>{" "}
           to the Company.
         </p>

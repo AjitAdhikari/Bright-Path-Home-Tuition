@@ -15,17 +15,20 @@ import { Label, Input, Select, Textarea } from "@/components/ui/Field";
 import { Card } from "@/components/ui/Card";
 import { MatchList } from "@/components/tutors/MatchCard";
 import { BOARDS, SUBJECTS, LEVELS, MODES, GENDER_PREF } from "@/lib/constants";
+import { requestSchema, fieldError, normalisePhone, LIMITS } from "@/lib/validation";
+import { useT } from "@/lib/i18n/client";
+import type { MessageKey } from "@/lib/i18n/dictionaries";
 import { cn } from "@/lib/utils";
 
 const initial: RequestState = { ok: false };
 
-const STEP_LABELS = ["About you", "The tuition", "Where & budget", "Your matches"];
+const STEP_LABELS: MessageKey[] = ["find.step1", "find.step2", "find.step3", "find.step4"];
 
 /** Which field names live on each step (drives validation + error routing). */
 const STEP_FIELDS: Record<number, string[]> = {
   1: ["contact_name", "phone"],
-  2: ["child_grade", "subjects"],
-  3: ["area", "budget"],
+  2: ["child_grade", "board", "subjects"],
+  3: ["area", "mode", "budget", "gender_pref", "full_address", "notes"],
 };
 const INPUT_STEPS = [1, 2, 3];
 const LAST_INPUT_STEP = 3;
@@ -37,15 +40,17 @@ const FIELD_STEP: Record<string, number> = Object.fromEntries(
   )
 );
 
+/** Field → i18n key; values are error KEYS from lib/validation.ts. */
 type Errors = Record<string, string>;
 
 /* ── Field error line ─────────────────────────────────────────── */
-function Msg({ error }: { error?: string }) {
+function Msg({ id, error }: { id: string; error?: string }) {
+  const t = useT();
   if (!error) return null;
   return (
-    <p className="mt-1.5 flex items-center gap-1.5 text-sm text-destructive">
+    <p id={id} className="mt-1.5 flex items-center gap-1.5 text-sm text-destructive">
       <AlertCircle className="h-4 w-4 shrink-0" aria-hidden />
-      {error}
+      {t(error)}
     </p>
   );
 }
@@ -59,6 +64,7 @@ function Stepper({
   completed: Set<number>;
   onJump?: (n: number) => void;
 }) {
+  const t = useT();
   return (
     <ol className="flex items-center">
       {STEP_LABELS.map((label, i) => {
@@ -78,6 +84,7 @@ function Stepper({
                 onClick={() => reachable && onJump?.(n)}
                 disabled={!reachable}
                 aria-current={active ? "step" : undefined}
+                aria-label={t(label)}
                 className={cn(
                   "grid h-9 w-9 place-items-center rounded-full border-2 text-sm font-bold transition-colors",
                   reachable ? "cursor-pointer" : "cursor-not-allowed",
@@ -96,7 +103,7 @@ function Stepper({
                   active ? "text-foreground" : "text-muted-foreground"
                 )}
               >
-                {label}
+                {t(label)}
               </span>
             </div>
             {n < STEP_LABELS.length && (
@@ -116,15 +123,21 @@ function Stepper({
 }
 
 export function RequestForm() {
+  const t = useT();
   const [state, action, pending] = useActionState(submitRequest, initial);
   const [step, setStep] = useState(1);
   const [errors, setErrors] = useState<Errors>({});
   const [completed, setCompleted] = useState<Set<number>>(new Set());
+  const [notesLen, setNotesLen] = useState(0);
   const formRef = useRef<HTMLFormElement>(null);
+  // Set synchronously on the first submit, so a fast double-click can't send
+  // a second request before React re-renders with `pending` (QA FT-19).
+  const submittingRef = useRef(false);
 
   // Route server-side field errors back to the step that owns the failing
   // field, so the stepper jumps the parent to exactly where the fix is needed.
   useEffect(() => {
+    submittingRef.current = false; // a response arrived: allow a retry
     const fe = state.fieldErrors;
     if (fe && Object.keys(fe).length) {
       setErrors((prev) => {
@@ -147,50 +160,22 @@ export function RequestForm() {
     }
   }, [state]);
 
-  /** Validate one field by name against the live form; returns an error or "". */
-  function checkField(name: string): string {
+  /** Current value of a field, shaped the way the server action reads it. */
+  function valueOf(name: string): unknown {
     const form = formRef.current;
-    if (!form) return "";
-    const el = form.elements.namedItem(name) as
-      | HTMLInputElement
-      | HTMLSelectElement
-      | null;
-
-    switch (name) {
-      case "contact_name": {
-        const v = el?.value.trim() ?? "";
-        return v.length < 2 ? "Please enter your name." : "";
-      }
-      case "phone": {
-        const v = el?.value.trim() ?? "";
-        return /^9\d{9}$/.test(v)
-          ? ""
-          : "Enter a valid 10-digit mobile starting with 9.";
-      }
-      case "child_grade": {
-        const v = el?.value.trim() ?? "";
-        return v.length < 1 ? "Please select a class / level." : "";
-      }
-      case "subjects": {
-        const checked = form.querySelectorAll(
-          'input[name="subjects"]:checked'
-        ).length;
-        return checked === 0 ? "Pick at least one subject." : "";
-      }
-      case "area": {
-        const v = el?.value.trim() ?? "";
-        return v.length < 2 ? "Where should the tutor come?" : "";
-      }
-      case "budget": {
-        const raw = el?.value.trim() ?? "";
-        const n = Number(raw);
-        return raw !== "" && Number.isFinite(n) && n >= 1000
-          ? ""
-          : "Enter a monthly budget of at least 1000.";
-      }
-      default:
-        return "";
+    if (!form) return undefined;
+    if (name === "subjects") {
+      return Array.from(
+        form.querySelectorAll<HTMLInputElement>('input[name="subjects"]:checked')
+      ).map((i) => i.value);
     }
+    const el = form.elements.namedItem(name) as HTMLInputElement | HTMLSelectElement | null;
+    return el?.value ?? "";
+  }
+
+  /** Validate one field with the SAME zod schema the server uses. */
+  function checkField(name: string): string {
+    return fieldError(requestSchema, name, valueOf(name));
   }
 
   function stepIsValid(n: number): boolean {
@@ -287,7 +272,7 @@ export function RequestForm() {
    * input step is valid.
    */
   function onFormSubmit(e: React.FormEvent<HTMLFormElement>) {
-    if (pending) {
+    if (pending || submittingRef.current) {
       e.preventDefault();
       return;
     }
@@ -301,7 +286,9 @@ export function RequestForm() {
       e.preventDefault();
       setStep(firstStep);
       focusField(firstField);
+      return;
     }
+    submittingRef.current = true;
   }
 
   /** Clear a field's error as the user edits it, and drop the step's completed
@@ -310,6 +297,7 @@ export function RequestForm() {
     const target = e.target as HTMLInputElement;
     const name = target?.name;
     if (!name) return;
+    if (name === "notes") setNotesLen(target.value.length);
     if (errors[name]) {
       setErrors((prev) => {
         const nextErrors = { ...prev };
@@ -323,6 +311,19 @@ export function RequestForm() {
     }
   }
 
+  /** "+977 98-1234 5678" → "9812345678" once the parent leaves the field. */
+  function tidyPhone(e: React.FocusEvent<HTMLInputElement>) {
+    const n = normalisePhone(e.target.value);
+    if (n !== e.target.value) e.target.value = n;
+  }
+
+  /** aria wiring for a field: invalid flag + link to its error message. */
+  const a11y = (name: string) => ({
+    id: `rq-${name}`,
+    "aria-invalid": !!errors[name],
+    "aria-describedby": errors[name] ? `rq-${name}-err` : undefined,
+  });
+
   /* ── Step 4: submitted → matches / tracking ──────────────────── */
   if (state.ok) {
     const matches = state.matches ?? [];
@@ -334,36 +335,33 @@ export function RequestForm() {
           <div className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-success/15 text-success">
             <CheckCircle2 className="h-7 w-7" aria-hidden />
           </div>
-          <h2 className="mt-4 text-2xl font-bold text-foreground">
-            Got it — thank you!
-          </h2>
+          <h2 className="mt-4 text-2xl font-bold text-foreground">{t("find.done")}</h2>
           <p className="mx-auto mt-2 max-w-md text-muted-foreground">
-            {matches.length > 0
-              ? `Here ${matches.length === 1 ? "is a verified tutor" : `are ${matches.length} verified tutors`} who match your requirement. A real person from Bright Path will also call within a few hours to confirm the details and arrange a free demo.`
-              : "A real person from Bright Path will call you within a few hours (often the same day) to confirm the details and send you 2–3 verified tutors."}
+            {matches.length > 1
+              ? t("find.doneMatches", { n: matches.length })
+              : matches.length === 1
+              ? t("find.doneMatch")
+              : t("find.doneNone")}
           </p>
 
           {state.requestId && (
             <p className="mx-auto mt-4 inline-block rounded-lg bg-muted px-4 py-2 font-mono text-sm font-semibold text-foreground">
-              Request ID: {state.requestId.slice(0, 8).toUpperCase()}
+              {t("find.requestId")}: {state.requestId.slice(0, 8).toUpperCase()}
             </p>
           )}
 
           <p className="mt-4 flex items-center justify-center gap-2 text-sm text-muted-foreground">
             <PhoneCall className="h-4 w-4 shrink-0 text-primary" aria-hidden />
-            Keep your phone handy — the call comes from a Nepali number.
+            {t("find.keepPhone")}
           </p>
         </Card>
 
         {matches.length > 0 && (
           <div>
-            <h3 className="mb-4 text-lg font-bold text-foreground">
-              Tutors matched to your requirement
-            </h3>
-            <MatchList matches={matches} />
+            <h3 className="mb-4 text-lg font-bold text-foreground">{t("find.matchedTitle")}</h3>
+            <MatchList matches={matches} mode={state.mode} />
             <p className="mt-4 text-center text-sm text-muted-foreground">
-              Contact details are shared once you pick a tutor and we confirm
-              the match — this keeps everyone safe.
+              {t("find.contactLater")}
             </p>
           </div>
         )}
@@ -388,16 +386,21 @@ export function RequestForm() {
         className="space-y-6"
       >
         {state.error && (
-          <div className="flex items-center gap-2 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+          <div
+            role="alert"
+            className="flex items-center gap-2 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+          >
             <AlertCircle className="h-4 w-4 shrink-0" aria-hidden />
-            {state.error}
+            {t(state.error)}
           </div>
         )}
         {invalidCount > 0 && (
-          <div className="flex items-center gap-2 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+          <div
+            role="alert"
+            className="flex items-center gap-2 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+          >
             <AlertCircle className="h-4 w-4 shrink-0" aria-hidden />
-            Please fix the highlighted field{invalidCount > 1 ? "s" : ""} to
-            continue.
+            {invalidCount > 1 ? t("find.fixMany") : t("find.fixOne")}
           </div>
         )}
 
@@ -405,31 +408,33 @@ export function RequestForm() {
         <div className={cn(step !== 1 && "hidden")}>
           <Card className="space-y-5">
             <h3 className="text-sm font-bold uppercase tracking-wide text-muted-foreground">
-              About you
+              {t("find.step1")}
             </h3>
             <div className="grid gap-5 sm:grid-cols-2">
               <div>
-                <Label>Your name</Label>
+                <Label htmlFor="rq-contact_name">{t("find.name")}</Label>
                 <Input
                   name="contact_name"
                   autoComplete="name"
-                  placeholder="e.g. Sita Gurung"
-                  aria-invalid={!!errors.contact_name}
+                  maxLength={LIMITS.nameMax}
+                  placeholder={t("find.namePh")}
+                  {...a11y("contact_name")}
                 />
-                <Msg error={errors.contact_name} />
+                <Msg id="rq-contact_name-err" error={errors.contact_name} />
               </div>
               <div>
-                <Label hint="we call to verify">Mobile number</Label>
+                <Label htmlFor="rq-phone" hint={t("find.mobileHint")}>{t("find.mobile")}</Label>
                 <Input
                   name="phone"
                   type="tel"
-                  inputMode="numeric"
-                  maxLength={10}
+                  inputMode="tel"
+                  maxLength={LIMITS.phoneInputMax}
                   autoComplete="tel"
                   placeholder="98XXXXXXXX"
-                  aria-invalid={!!errors.phone}
+                  onBlur={tidyPhone}
+                  {...a11y("phone")}
                 />
-                <Msg error={errors.phone} />
+                <Msg id="rq-phone-err" error={errors.phone} />
               </div>
             </div>
           </Card>
@@ -439,55 +444,55 @@ export function RequestForm() {
         <div className={cn(step !== 2 && "hidden")}>
           <Card className="space-y-5">
             <h3 className="text-sm font-bold uppercase tracking-wide text-muted-foreground">
-              About the tuition
+              {t("find.aboutTuition")}
             </h3>
             <div className="grid gap-5 sm:grid-cols-2">
               <div>
-                <Label>Class / level</Label>
-                <Select
-                  name="child_grade"
-                  defaultValue=""
-                  aria-invalid={!!errors.child_grade}
-                >
+                <Label htmlFor="rq-child_grade">{t("find.level")}</Label>
+                <Select name="child_grade" defaultValue="" {...a11y("child_grade")}>
                   <option value="" disabled>
-                    Select a level
+                    {t("find.levelPh")}
                   </option>
                   {LEVELS.map((l) => (
-                    <option key={l}>{l}</option>
+                    <option key={l} value={l}>
+                      {t(`opt.${l}`)}
+                    </option>
                   ))}
                 </Select>
-                <Msg error={errors.child_grade} />
+                <Msg id="rq-child_grade-err" error={errors.child_grade} />
               </div>
               <div>
-                <Label>School board</Label>
-                <Select name="board" defaultValue="NEB">
+                <Label htmlFor="rq-board">{t("find.board")}</Label>
+                {/* Defaults to NEB by decision: most parents are NEB. */}
+                <Select name="board" defaultValue="NEB" {...a11y("board")}>
                   {BOARDS.map((b) => (
-                    <option key={b}>{b}</option>
+                    <option key={b} value={b}>
+                      {t(`opt.${b}`)}
+                    </option>
                   ))}
                 </Select>
+                <Msg id="rq-board-err" error={errors.board} />
               </div>
             </div>
 
-            <div>
-              <Label hint="pick all that apply">Subjects</Label>
+            <fieldset aria-describedby={errors.subjects ? "rq-subjects-err" : undefined}>
+              <legend className="mb-1.5 block text-sm font-bold text-foreground">
+                {t("find.subjects")}{" "}
+                <span className="font-normal text-muted-foreground">{t("find.subjectsHint")}</span>
+              </legend>
               <div className="flex flex-wrap gap-2">
                 {SUBJECTS.map((s) => (
                   <label
                     key={s}
                     className="cursor-pointer rounded-full border border-border bg-card px-3.5 py-1.5 text-sm text-muted-foreground transition-colors hover:border-primary/50 has-[:checked]:border-primary has-[:checked]:bg-primary/10 has-[:checked]:text-primary has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring"
                   >
-                    <input
-                      type="checkbox"
-                      name="subjects"
-                      value={s}
-                      className="sr-only"
-                    />
-                    {s}
+                    <input type="checkbox" name="subjects" value={s} className="sr-only" />
+                    {t(`opt.${s}`)}
                   </label>
                 ))}
               </div>
-              <Msg error={errors.subjects} />
-            </div>
+              <Msg id="rq-subjects-err" error={errors.subjects} />
+            </fieldset>
           </Card>
         </div>
 
@@ -495,76 +500,104 @@ export function RequestForm() {
         <div className={cn(step !== 3 && "hidden")}>
           <Card className="space-y-5">
             <h3 className="text-sm font-bold uppercase tracking-wide text-muted-foreground">
-              Where & budget
+              {t("find.step3")}
             </h3>
             <div className="grid gap-5 sm:grid-cols-2">
               <div>
-                <Label>Area / tole</Label>
+                <Label htmlFor="rq-area" hint={t("find.areaHint")}>{t("find.area")}</Label>
                 <Input
                   name="area"
-                  placeholder="e.g. Baneshwor, Kathmandu"
-                  aria-invalid={!!errors.area}
+                  required
+                  maxLength={LIMITS.areaMax}
+                  autoComplete="address-level2"
+                  placeholder={t("find.areaPh")}
+                  {...a11y("area")}
                 />
-                <Msg error={errors.area} />
+                <Msg id="rq-area-err" error={errors.area} />
               </div>
               <div>
-                <Label>Mode</Label>
-                <Select name="mode" defaultValue="Home">
+                <Label htmlFor="rq-mode">{t("find.mode")}</Label>
+                {/* Defaults to Home by decision. */}
+                <Select name="mode" defaultValue="Home" {...a11y("mode")}>
                   {MODES.map((m) => (
-                    <option key={m}>{m}</option>
+                    <option key={m} value={m}>
+                      {t(`opt.${m}`)}
+                    </option>
                   ))}
                 </Select>
+                <Msg id="rq-mode-err" error={errors.mode} />
               </div>
               <div>
-                <Label hint="per month, NPR">Budget</Label>
+                <Label htmlFor="rq-budget" hint={t("find.budgetHint")}>{t("find.budget")}</Label>
                 <Input
                   name="budget"
                   type="number"
                   inputMode="numeric"
-                  min={1000}
-                  step={500}
+                  min={LIMITS.budgetMin}
+                  max={LIMITS.budgetMax}
+                  step={1}
                   placeholder="8000"
-                  aria-invalid={!!errors.budget}
+                  {...a11y("budget")}
                 />
-                <Msg error={errors.budget} />
+                <Msg id="rq-budget-err" error={errors.budget} />
               </div>
               <div>
-                <Label hint="optional">Tutor gender</Label>
-                <Select name="gender_pref" defaultValue="Any">
+                <Label htmlFor="rq-gender_pref" hint={t("find.optional")}>{t("find.gender")}</Label>
+                <Select name="gender_pref" defaultValue="Any" {...a11y("gender_pref")}>
                   {GENDER_PREF.map((g) => (
-                    <option key={g}>{g}</option>
+                    <option key={g} value={g}>
+                      {t(`opt.${g}`)}
+                    </option>
                   ))}
                 </Select>
+                <Msg id="rq-gender_pref-err" error={errors.gender_pref} />
               </div>
             </div>
             <div>
-              <Label hint="shared only after you confirm a tutor">
-                Full address
-              </Label>
+              <Label htmlFor="rq-full_address" hint={t("find.addressHint")}>{t("find.address")}</Label>
               <Input
                 name="full_address"
-                placeholder="House no., street — kept private"
+                maxLength={LIMITS.addressMax}
+                autoComplete="street-address"
+                placeholder={t("find.addressPh")}
+                {...a11y("full_address")}
               />
+              <Msg id="rq-full_address-err" error={errors.full_address} />
             </div>
             <div>
-              <Label hint="optional">Anything else?</Label>
+              <Label htmlFor="rq-notes" hint={t("find.optional")}>{t("find.notes")}</Label>
               <Textarea
                 name="notes"
-                placeholder="e.g. prefers evenings, exam in two months…"
+                maxLength={LIMITS.notesMax}
+                placeholder={t("find.notesPh")}
+                {...a11y("notes")}
               />
+              <div className="mt-1 flex items-start justify-between gap-3">
+                <Msg id="rq-notes-err" error={errors.notes} />
+                <p
+                  className={cn(
+                    "ml-auto text-xs tabular-nums",
+                    notesLen >= LIMITS.notesMax ? "text-destructive" : "text-muted-foreground"
+                  )}
+                  aria-live="polite"
+                >
+                  {t("find.chars", { n: notesLen, max: LIMITS.notesMax })}
+                </p>
+              </div>
             </div>
           </Card>
         </div>
 
-        {/* Nav controls */}
-        <div className="flex items-center justify-between gap-3">
+        {/* Nav controls. data-wa-avoid: the floating WhatsApp button moves
+            aside on phones while this row is at the bottom of the screen. */}
+        <div data-wa-avoid className="flex items-center justify-between gap-3">
           {step > 1 ? (
             <Button
               type="button"
               variant="outline"
               onClick={() => setStep((s) => s - 1)}
             >
-              <ArrowLeft className="h-4 w-4" aria-hidden /> Back
+              <ArrowLeft className="h-4 w-4" aria-hidden /> {t("find.back")}
             </Button>
           ) : (
             <span />
@@ -574,18 +607,22 @@ export function RequestForm() {
             // Distinct `key` from the submit button so React never reuses this
             // DOM node and flips its type to "submit" mid-click.
             <Button key="next-btn" type="button" onClick={goNext} disabled={pending}>
-              Next <ArrowRight className="h-4 w-4" aria-hidden />
+              {t("find.next")} <ArrowRight className="h-4 w-4" aria-hidden />
             </Button>
           ) : (
-            <Button key="submit-btn" type="submit" size="lg" disabled={pending}>
-              {pending ? "Sending…" : "Send my requirement"}
+            <Button
+              key="submit-btn"
+              type="submit"
+              size="lg"
+              disabled={pending}
+              aria-busy={pending || undefined}
+            >
+              {pending ? t("find.sending") : t("find.send")}
             </Button>
           )}
         </div>
 
-        <p className="text-center text-xs text-muted-foreground">
-          No payment now. We only charge after you confirm a tutor you like.
-        </p>
+        <p className="text-center text-xs text-muted-foreground">{t("find.noPayment")}</p>
       </form>
     </div>
   );

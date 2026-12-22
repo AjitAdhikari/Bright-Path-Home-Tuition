@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { DOC_TYPE_MAP } from "@/lib/constants";
-import { safeStorageName, validateDocFile } from "@/lib/uploads";
+import { safeStorageName, checkDocFile } from "@/lib/uploads";
 
 export type DocActionState = { ok: boolean; error?: string; message?: string };
 
@@ -26,8 +26,9 @@ export async function uploadDocument(
     return { ok: false, error: "Please choose a file to upload." };
   }
 
-  const fileErr = validateDocFile(docType, file);
-  if (fileErr) return { ok: false, error: fileErr };
+  // Size, extension AND the real type from the file's bytes.
+  const checked = await checkDocFile(docType, file);
+  if (!checked.ok) return { ok: false, error: checked.error };
 
   const supabase = await createClient();
   const {
@@ -62,7 +63,7 @@ export async function uploadDocument(
 
   const { error: upErr } = await supabase.storage
     .from("tutor-documents")
-    .upload(path, file, { contentType: file.type || undefined, upsert: false });
+    .upload(path, checked.bytes, { contentType: checked.mime, upsert: false });
   if (upErr) return { ok: false, error: "Upload failed. Please try again." };
 
   const { error: insErr } = await supabase.from("tutor_documents").insert({
@@ -70,8 +71,8 @@ export async function uploadDocument(
     doc_type: docType,
     storage_path: path,
     file_name: file.name,
-    mime_type: file.type || null,
-    size_bytes: file.size,
+    mime_type: checked.mime,
+    size_bytes: checked.bytes.byteLength,
   } as never);
   if (insErr) {
     // roll back the orphaned object so we don't leave a file with no row

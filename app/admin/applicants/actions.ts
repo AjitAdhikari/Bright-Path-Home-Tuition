@@ -110,9 +110,10 @@ export async function approveApplicant(formData: FormData): Promise<void> {
   // 3. Move documents applicants/<id>/… -> <uid>/… and record tutor_documents.
   const { data: docData } = await admin
     .from("applicant_documents")
-    .select("doc_type, storage_path, file_name, mime_type, size_bytes")
+    .select("id, doc_type, storage_path, file_name, mime_type, size_bytes")
     .eq("applicant_id", id);
   const docs = (docData ?? []) as {
+    id: string;
     doc_type: string;
     storage_path: string;
     file_name: string | null;
@@ -126,6 +127,14 @@ export async function approveApplicant(formData: FormData): Promise<void> {
       .from("tutor-documents")
       .move(d.storage_path, dest);
     const finalPath = moveErr ? d.storage_path : dest;
+    // Keep the application's record pointing at the file's new home, or the
+    // admin applicant page can no longer open it (QA: ADM-02).
+    if (!moveErr) {
+      await admin
+        .from("applicant_documents")
+        .update({ storage_path: finalPath })
+        .eq("id", d.id);
+    }
     await admin.from("tutor_documents").insert({
       tutor_id: uid,
       doc_type: d.doc_type,

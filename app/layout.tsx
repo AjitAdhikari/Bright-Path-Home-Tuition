@@ -5,6 +5,8 @@ import "./globals.css";
 import { SITE } from "@/lib/constants";
 import { ThemeProvider } from "@/components/theme-provider";
 import { Toaster } from "sonner";
+import { LocaleProvider } from "@/lib/i18n/client";
+import { getLocale } from "@/lib/i18n/server";
 
 /* Body / UI face — Source Serif 4. A highly readable editorial serif that
    stays comfortable in forms, tables and long copy. */
@@ -55,17 +57,23 @@ export const metadata: Metadata = {
     description:
       "Post a requirement, meet a verified tutor, confirm after a free demo.",
     type: "website",
+    siteName: SITE.fullName,
+    // og:image comes from app/opengraph-image.tsx (1200×630).
   },
+  twitter: { card: "summary_large_image" },
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  // Language chosen with the EN · नेपाली toggle (cookie). Read on the server
+  // so the first paint is already in the right language.
+  const locale = await getLocale();
   return (
     <html
-      lang="en"
+      lang={locale}
       suppressHydrationWarning
       className={`${sourceSerif.variable} ${playfair.variable} ${GeistMono.variable} ${devanagari.variable} h-full antialiased`}
     >
@@ -76,8 +84,10 @@ export default function RootLayout({
           enableSystem
           disableTransitionOnChange
         >
-          {children}
-          <Toaster richColors position="top-right" />
+          <LocaleProvider initial={locale}>
+            {children}
+            <Toaster richColors position="top-right" />
+          </LocaleProvider>
         </ThemeProvider>
       </body>
     </html>

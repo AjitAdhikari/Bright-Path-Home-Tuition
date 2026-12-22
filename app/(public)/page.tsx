@@ -13,104 +13,84 @@ import {
 } from "lucide-react";
 import { ButtonLink } from "@/components/ui/Button";
 import { Card, Badge } from "@/components/ui/Card";
+import { getT } from "@/lib/i18n/server";
+import type { MessageKey } from "@/lib/i18n/dictionaries";
 
-const steps = [
-  {
-    n: "01",
-    icon: ClipboardList,
-    title: "Tell us what your child needs",
-    body: "One short form — class, subjects, area and budget. No account needed. Takes a minute.",
-  },
-  {
-    n: "02",
-    icon: Users,
-    title: "We call, then send 2–3 tutors",
-    body: "A real person verifies your request, then hand-picks verified tutors near you — with photo, fees and ratings.",
-  },
-  {
-    n: "03",
-    icon: CalendarCheck,
-    title: "Free demo, then you decide",
-    body: "Meet a tutor for a demo class. Confirm only if you're happy. You pay the first month to us; the tutor is paid after they teach.",
-  },
+const steps: { n: string; icon: typeof ClipboardList; title: MessageKey; body: MessageKey }[] = [
+  { n: "01", icon: ClipboardList, title: "home.step1.title", body: "home.step1.body" },
+  { n: "02", icon: Users, title: "home.step2.title", body: "home.step2.body" },
+  { n: "03", icon: CalendarCheck, title: "home.step3.title", body: "home.step3.body" },
 ];
 
-const trust = [
-  { icon: BadgeCheck, label: "ID & certificate checked" },
-  { icon: PhoneCall, label: "Interviewed before approval" },
-  { icon: Star, label: "Rated by real parents" },
-  { icon: Repeat, label: "Free replacement promise" },
+const trust: { icon: typeof BadgeCheck; label: MessageKey }[] = [
+  { icon: BadgeCheck, label: "home.trust.id" },
+  { icon: PhoneCall, label: "home.trust.interview" },
+  { icon: Star, label: "home.trust.rated" },
+  { icon: Repeat, label: "home.trust.replace" },
 ];
 
-const stats = [
-  ["2,400+", "families matched"],
-  ["600+", "verified tutors"],
-  ["12", "cities & valleys"],
+// NOTE: these marketing figures are hard-coded. "12 cities" disagrees with
+// the 6 cities listed below; confirm the real numbers before launch.
+const stats: [string, MessageKey][] = [
+  ["2,400+", "home.stat.families"],
+  ["600+", "home.stat.tutors"],
+  ["12", "home.stat.cities"],
 ];
 
-const areas = [
-  "Kathmandu",
-  "Lalitpur",
-  "Bhaktapur",
-  "Pokhara",
-  "Butwal",
-  "Birgunj",
-];
+const areas = ["Kathmandu", "Lalitpur", "Bhaktapur", "Pokhara", "Butwal", "Birgunj"] as const;
 
-export default function HomePage() {
+export default async function HomePage() {
+  const t = await getT();
   return (
     <>
       {/* ── Hero ───────────────────────────────────────── */}
       <section className="relative overflow-hidden">
         <div className="gradient-mesh-bg absolute inset-0 -z-10" aria-hidden />
-        <div
-          className="bg-dotted absolute inset-0 -z-10 opacity-30"
-          aria-hidden
-        />
+        <div className="bg-dotted absolute inset-0 -z-10 opacity-30" aria-hidden />
 
         <div className="mx-auto grid max-w-6xl items-center gap-14 px-5 py-20 md:grid-cols-[1.05fr_0.95fr] md:py-28">
           <div className="animate-rise">
             <Badge tone="brand">
               <ShieldCheck className="h-3.5 w-3.5" aria-hidden />
-              Home tuition for Class 1 to Bachelor
+              {t("home.badge")}
             </Badge>
             <h1 className="mt-5 font-heading text-4xl font-extrabold leading-[1.04] tracking-tight text-foreground sm:text-5xl md:text-[3.5rem]">
-              Find the right tutor.
+              {t("home.h1a")}
               <br />
-              <span className="text-primary">Build a</span>{" "}
+              <span className="text-primary">{t("home.h1b")}</span>{" "}
               <span className="relative inline-block">
-                <span className="relative z-10">brighter future.</span>
+                <span className="relative z-10">{t("home.h1c")}</span>
+                {/* Highlighter stroke. Sized and placed in em so it sits under
+                    the lower part of the letters at every font size; the old
+                    fixed bottom-1.5 / h-3 crossed the middle of the letters on
+                    phones and read as a strikethrough (QA HOME-02). */}
                 <span
-                  className="absolute inset-x-0 bottom-1.5 -z-0 h-3 bg-accent/35"
+                  className="absolute inset-x-0 bottom-[0.04em] -z-0 h-[0.2em] rounded-sm bg-accent/35"
                   aria-hidden
                 />
               </span>
             </h1>
             <p className="mt-6 max-w-lg text-lg leading-relaxed text-muted-foreground">
-              Discover verified home tutors for your child. Tell us what you
-              need, and our team will personally connect you with the right
-              educators.
+              {t("home.lead")}
             </p>
             <div className="mt-8 flex flex-wrap gap-3">
               <ButtonLink href="/find-tutor" size="lg">
-                Find a tutor <ArrowRight className="h-4 w-4" aria-hidden />
+                {t("nav.findTutor")} <ArrowRight className="h-4 w-4" aria-hidden />
               </ButtonLink>
               <ButtonLink href="/become-tutor" variant="outline" size="lg">
-                Become a tutor
+                {t("nav.becomeTutor")}
               </ButtonLink>
             </div>
             <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-muted-foreground">
-              <span className="font-semibold text-foreground">
-                No fee to browse
-              </span>
+              <span className="font-semibold text-foreground">{t("home.noFee")}</span>
               <span className="h-1 w-1 rounded-full bg-border" />
-              <span>Free demo class</span>
+              <span>{t("home.freeDemo")}</span>
               <span className="h-1 w-1 rounded-full bg-border" />
-              <span>Pay only when you confirm</span>
+              <span>{t("home.payOnConfirm")}</span>
             </div>
           </div>
 
-          {/* Tutor profile preview — the visual focal point */}
+          {/* Sample tutor card — the visual focal point */}
           <div className="relative animate-rise [animation-delay:120ms]">
             <div
               className="absolute -right-6 -top-6 hidden h-28 w-28 rounded-full bg-secondary/10 blur-2xl md:block"
@@ -123,49 +103,49 @@ export default function HomePage() {
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="font-semibold text-foreground">Anita Sharma</p>
-                  <p className="text-sm text-muted-foreground">
-                    Maths &amp; Science · SEE
-                  </p>
+                  <p className="text-sm text-muted-foreground">{t("home.card.subjects")}</p>
                 </div>
                 <Badge tone="success">
-                  <BadgeCheck className="h-3.5 w-3.5" aria-hidden /> Verified
+                  <BadgeCheck className="h-3.5 w-3.5" aria-hidden /> {t("home.card.verified")}
                 </Badge>
               </div>
               <div className="mt-5 flex items-center gap-1.5 text-sm text-muted-foreground">
                 <MapPin className="h-4 w-4 text-secondary" aria-hidden />
-                Baneshwor, Kathmandu
+                {t("home.card.place")}
               </div>
               <div className="mt-4 grid grid-cols-3 gap-3 text-center">
-                {[
-                  ["4.9★", "32 reviews"],
-                  ["6 yrs", "experience"],
-                  ["NPR 8k", "per month"],
-                ].map(([top, bottom]) => (
-                  <div
-                    key={bottom}
-                    className="rounded-xl bg-muted py-3"
-                  >
+                {(
+                  [
+                    ["4.9★", "home.card.reviews"],
+                    [t("home.card.yrs"), "home.card.experience"],
+                    ["NPR 8k", "home.card.perMonth"],
+                  ] as [string, MessageKey][]
+                ).map(([top, bottom]) => (
+                  <div key={bottom} className="rounded-xl bg-muted py-3">
                     <p className="font-bold text-foreground">{top}</p>
-                    <p className="text-xs text-muted-foreground">{bottom}</p>
+                    <p className="text-xs text-muted-foreground">{t(bottom)}</p>
                   </div>
                 ))}
               </div>
-              <div className="mt-5 flex items-center justify-between rounded-xl border border-dashed border-secondary/40 bg-secondary/5 px-4 py-3">
-                <p className="text-sm font-medium text-secondary">
-                  Demo booked · Sat 4 PM
-                </p>
-                <Badge tone="brand">Baneshwor</Badge>
+              {/* data-wa-avoid: the floating WhatsApp button used to cover the
+                  "Baneshwor" badge on phones (QA HOME-02). */}
+              <div
+                data-wa-avoid
+                className="mt-5 flex items-center justify-between gap-3 rounded-xl border border-dashed border-secondary/40 bg-secondary/5 px-4 py-3"
+              >
+                <p className="text-sm font-medium text-secondary">{t("home.card.demo")}</p>
+                <Badge tone="brand">{t("home.card.area")}</Badge>
               </div>
             </Card>
-            <div className="absolute -bottom-5 -left-5 hidden rounded-2xl border border-border bg-card p-4 shadow-card sm:block">
+            {/* "148 tuitions confirmed". In the page flow on phones (it was
+                hidden below 640px), floating over the card's corner from sm up. */}
+            <div className="relative mt-4 inline-block rounded-2xl border border-border bg-card p-4 shadow-card sm:absolute sm:-bottom-5 sm:-left-5 sm:mt-0">
               <div className="flex items-center gap-2">
                 <GraduationCap className="h-4 w-4 text-secondary" aria-hidden />
-                <p className="text-xs text-muted-foreground">This month</p>
+                <p className="text-xs text-muted-foreground">{t("home.thisMonth")}</p>
               </div>
               <p className="mt-1 text-2xl font-extrabold text-primary">148</p>
-              <p className="text-xs text-muted-foreground">
-                tuitions confirmed
-              </p>
+              <p className="text-xs text-muted-foreground">{t("home.tuitionsConfirmed")}</p>
             </div>
           </div>
         </div>
@@ -176,23 +156,19 @@ export default function HomePage() {
         <div className="mx-auto max-w-6xl px-5">
           <div className="grid grid-cols-3 divide-x divide-border">
             {stats.map(([value, label]) => (
-              <div key={label} className="px-4 py-8 text-center">
-                <p className="font-heading text-3xl font-extrabold text-primary sm:text-4xl">
-                  {value}
-                </p>
-                <p className="mt-1 text-sm text-muted-foreground">{label}</p>
+              <div key={label} className="px-2 py-8 text-center sm:px-4">
+                <p className="font-heading text-2xl font-extrabold text-primary sm:text-4xl">{value}</p>
+                <p className="mt-1 text-xs text-muted-foreground sm:text-sm">{t(label)}</p>
               </div>
             ))}
           </div>
           <div className="grid grid-cols-2 gap-5 border-t border-border py-8 md:grid-cols-4">
-            {trust.map((t) => (
-              <div key={t.label} className="flex items-center gap-3">
+            {trust.map((item) => (
+              <div key={item.label} className="flex items-center gap-3">
                 <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-secondary/10 text-secondary">
-                  <t.icon className="h-5 w-5" aria-hidden />
+                  <item.icon className="h-5 w-5" aria-hidden />
                 </span>
-                <span className="text-sm font-medium text-foreground">
-                  {t.label}
-                </span>
+                <span className="text-sm font-medium text-foreground">{t(item.label)}</span>
               </div>
             ))}
           </div>
@@ -202,14 +178,11 @@ export default function HomePage() {
       {/* ── How it works ───────────────────────────────── */}
       <section className="mx-auto max-w-6xl px-5 py-20">
         <div className="mx-auto max-w-2xl text-center">
-          <Badge tone="accent">Simple by design</Badge>
+          <Badge tone="accent">{t("home.how.badge")}</Badge>
           <h2 className="mt-4 font-heading text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
-            From &ldquo;I need a tutor&rdquo; to the first class — in three steps
+            {t("home.how.title")}
           </h2>
-          <p className="mt-4 text-muted-foreground">
-            The hard part is trust. We do that part for you with a phone call
-            and real document checks.
-          </p>
+          <p className="mt-4 text-muted-foreground">{t("home.how.lead")}</p>
         </div>
 
         <div className="relative mt-14 grid gap-6 md:grid-cols-3">
@@ -224,16 +197,10 @@ export default function HomePage() {
                 <span className="relative z-10 grid h-16 w-16 shrink-0 place-items-center rounded-2xl bg-primary text-primary-foreground shadow-soft">
                   <s.icon className="h-6 w-6" aria-hidden />
                 </span>
-                <span className="font-heading text-5xl font-extrabold text-primary/10">
-                  {s.n}
-                </span>
+                <span className="font-heading text-5xl font-extrabold text-primary/10">{s.n}</span>
               </div>
-              <h3 className="font-heading text-lg font-bold text-foreground">
-                {s.title}
-              </h3>
-              <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-                {s.body}
-              </p>
+              <h3 className="font-heading text-lg font-bold text-foreground">{t(s.title)}</h3>
+              <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{t(s.body)}</p>
             </div>
           ))}
         </div>
@@ -242,20 +209,13 @@ export default function HomePage() {
       {/* ── Areas ──────────────────────────────────────── */}
       <section className="mx-auto max-w-6xl px-5 pb-10">
         <div className="gradient-brand relative overflow-hidden rounded-3xl px-6 py-10 text-primary-foreground sm:px-8 sm:py-12">
-          <div
-            className="bg-dotted absolute inset-0 opacity-[0.07]"
-            aria-hidden
-          />
+          <div className="bg-dotted absolute inset-0 opacity-[0.07]" aria-hidden />
           <div className="relative flex flex-col items-center gap-8 text-center md:flex-row md:justify-between md:text-left">
             <div className="max-w-sm">
               <h3 className="flex items-center justify-center gap-2 font-heading text-2xl font-bold md:justify-start">
-                <MapPin className="h-5 w-5 text-accent" aria-hidden /> Now
-                serving
+                <MapPin className="h-5 w-5 text-accent" aria-hidden /> {t("home.areas.title")}
               </h3>
-              <p className="mt-2 text-primary-foreground/75">
-                New wards are added every week. Not listed? Post anyway —
-                we&apos;ll try.
-              </p>
+              <p className="mt-2 text-primary-foreground/75">{t("home.areas.lead")}</p>
             </div>
             <div className="flex flex-wrap justify-center gap-2.5">
               {areas.map((a) => (
@@ -263,7 +223,7 @@ export default function HomePage() {
                   key={a}
                   className="rounded-full border border-primary-foreground/15 bg-primary-foreground/10 px-4 py-1.5 text-sm font-medium backdrop-blur-sm"
                 >
-                  {a}
+                  {t(`city.${a}`)}
                 </span>
               ))}
             </div>
@@ -274,24 +234,18 @@ export default function HomePage() {
       {/* ── CTA ────────────────────────────────────────── */}
       <section className="mx-auto max-w-6xl px-5 py-16">
         <div className="relative overflow-hidden rounded-3xl border border-border bg-card px-6 py-12 text-center sm:px-8 sm:py-16">
-          <div
-            className="gradient-mesh-bg absolute inset-0 opacity-70"
-            aria-hidden
-          />
+          <div className="gradient-mesh-bg absolute inset-0 opacity-70" aria-hidden />
           <div className="relative">
             <h2 className="font-heading text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
-              Give your child the right guidance.
+              {t("home.cta.title")}
             </h2>
-            <p className="mx-auto mt-4 max-w-md text-muted-foreground">
-              Find trusted educators who make learning easier, more personal,
-              and more effective.
-            </p>
+            <p className="mx-auto mt-4 max-w-md text-muted-foreground">{t("home.cta.lead")}</p>
             <div className="mt-8 flex flex-wrap justify-center gap-3">
               <ButtonLink href="/find-tutor" size="lg">
-                Find a tutor <ArrowRight className="h-4 w-4" aria-hidden />
+                {t("nav.findTutor")} <ArrowRight className="h-4 w-4" aria-hidden />
               </ButtonLink>
               <ButtonLink href="/how-it-works" variant="outline" size="lg">
-                See how it works
+                {t("home.cta.how")}
               </ButtonLink>
             </div>
           </div>

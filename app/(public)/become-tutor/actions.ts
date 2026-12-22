@@ -1,48 +1,14 @@
 "use server";
 
-import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/server";
 import { sendEmail, applicationReceivedEmail } from "@/lib/email";
-import { DOC_TYPES } from "@/lib/constants";
-import { safeStorageName, validateDocFile } from "@/lib/uploads";
+import { DOC_TYPES, AGREEMENT_VERSION } from "@/lib/constants";
+import { safeStorageName, checkDocFile } from "@/lib/uploads";
 import { limitByIp } from "@/lib/rate-limit";
-import { AGREEMENT_VERSION } from "@/lib/constants";
+import { tutorSchema, toFieldErrors } from "@/lib/validation";
 
-const trimmed = (msg: string, min = 1) =>
-  z.preprocess(
-    (v) => (typeof v === "string" ? v.trim() : v),
-    z.string().min(min, msg)
-  );
-
-const schema = z.object({
-  full_name: trimmed("Please enter your full name", 2),
-  phone: z.preprocess(
-    (v) => (typeof v === "string" ? v.trim() : v),
-    z.string().regex(/^9\d{9}$/, "Enter a valid 10-digit mobile number")
-  ),
-  email: z.preprocess(
-    (v) => (typeof v === "string" ? v.trim() : v),
-    z.string().email("Enter a valid email")
-  ),
-  education: trimmed("Tell us your highest qualification", 2),
-  // Empty experience is allowed (treated as 0), matching the client.
-  experience_years: z.preprocess(
-    (v) => (v === "" || v == null ? 0 : v),
-    z.coerce.number().min(0).max(50)
-  ),
-  gender: z.enum(["Male", "Female", "Other"]),
-  levels: z.array(z.string()).min(1, "Choose at least one level you teach"),
-  areas: trimmed("Where can you travel?", 2),
-  bio: trimmed("A few sentences helps parents trust you", 20),
-  // Agreement acceptance is mandatory — the checkbox submits "yes" only when
-  // checked. Anything else (absent/false) is rejected server-side, so an
-  // application can never be stored with agreement_accepted = false.
-  agreement_accepted: z.preprocess(
-    (v) => v === "yes" || v === "true" || v === "on" || v === true,
-    z.literal(true, { message: "You must accept the agreement to apply." })
-  ),
-});
-
+/** `error` and fieldErrors are i18n keys, or (for document problems) a plain
+ *  English sentence naming the file; the form renders either with t(). */
 export type TutorState = {
   ok: boolean;
   error?: string;
@@ -65,11 +31,12 @@ export async function submitApplication(
   if (!rl.ok) {
     return {
       ok: false,
-      error: `Too many attempts. Please wait ${rl.retryAfterSec}s and try again.`,
+      error: "err.rateLimited",
     };
   }
 
-  const parsed = schema.safeParse({
+  // Same schema the form validates with on the client (lib/validation.ts).
+  const parsed = tutorSchema.safeParse({
     full_name: formData.get("full_name"),
     phone: formData.get("phone"),
     email: formData.get("email"),
@@ -85,30 +52,31 @@ export async function submitApplication(
   if (!parsed.success) {
     return {
       ok: false,
-      error: "Please check the highlighted fields.",
-      fieldErrors: parsed.error.flatten().fieldErrors as Record<string, string[]>,
+      error: "err.check",
+      fieldErrors: toFieldErrors(parsed.error),
     };
   }
   const d = parsed.data;
 
-  // Collect + validate files per doc type (CV is required).
-  const collected: { docType: string; file: File }[] = [];
+  // Collect + validate files per doc type (CV, ID and academic certificates
+  // are required). Each file is checked for size, extension AND its real type
+  // from the bytes, so a renamed .exe is rejected even with a .pdf name.
+  const collected: { docType: string; file: File; bytes: Uint8Array; mime: string }[] = [];
   for (const spec of DOC_TYPES) {
     const files = formData.getAll(spec.type).filter((f): f is File => f instanceof File && f.size > 0);
     if (spec.requirement === "required" && files.length === 0) {
       return {
         ok: false,
-        error:
-          spec.type === "cv"
-            ? "Please upload your CV/Resume before submitting your application."
-            : `Please upload your ${spec.label} before submitting your application.`,
+        error: "err.docRequired",
+        fieldErrors: { [spec.type]: ["err.docRequired"] },
       };
     }
-    for (const file of files) {
-      const err = validateDocFile(spec.type, file);
-      if (err) return { ok: false, error: err };
-      if (!spec.multiple && collected.some((c) => c.docType === spec.type)) continue;
-      collected.push({ docType: spec.type, file });
+    for (const file of spec.multiple ? files : files.slice(0, 1)) {
+      const checked = await checkDocFile(spec.type, file);
+      if (!checked.ok) {
+        return { ok: false, error: checked.error, fieldErrors: { [spec.type]: [checked.error] } };
+      }
+      collected.push({ docType: spec.type, file, bytes: checked.bytes, mime: checked.mime });
     }
   }
 
@@ -145,8 +113,7 @@ export async function submitApplication(
   if (existing && (existing.status as string) !== "changes_requested") {
     return {
       ok: false,
-      error:
-        "An application with this email is already under review. Please check your email for updates.",
+      error: "err.duplicateApplication",
     };
   }
 
@@ -169,7 +136,7 @@ export async function submitApplication(
       })
       .eq("id", applicantId);
     if (updErr) {
-      return { ok: false, error: "Something went wrong saving your application. Please try again." };
+      return { ok: false, error: "err.saveFailedTutor" };
     }
 
     // Replace the previous documents: delete old storage objects + rows so the
@@ -194,28 +161,27 @@ export async function submitApplication(
       .single();
 
     if (insErr || !created) {
-      return { ok: false, error: "Something went wrong saving your application. Please try again." };
+      return { ok: false, error: "err.saveFailedTutor" };
     }
     applicantId = created.id as string;
     applicationNumber = created.application_number as string;
   }
 
   // 2. Upload each document and record it.
-  for (const { docType, file } of collected) {
+  for (const { docType, file, bytes, mime } of collected) {
     const safeName = safeStorageName(file.name);
     const path = `applicants/${applicantId}/${docType}-${Date.now()}-${safeName}`;
-    const bytes = new Uint8Array(await file.arrayBuffer());
     const { error: upErr } = await admin.storage
       .from("tutor-documents")
-      .upload(path, bytes, { contentType: file.type || undefined, upsert: false });
+      .upload(path, bytes, { contentType: mime, upsert: false });
     if (upErr) continue; // skip a failed file rather than losing the whole application
     await admin.from("applicant_documents").insert({
       applicant_id: applicantId,
       doc_type: docType,
       storage_path: path,
       file_name: file.name,
-      mime_type: file.type || null,
-      size_bytes: file.size,
+      mime_type: mime,
+      size_bytes: bytes.byteLength,
     });
   }
 

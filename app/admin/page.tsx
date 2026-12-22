@@ -18,6 +18,7 @@ type RequestRow = {
   status: CaseStatus;
   created_at: string;
   area: { name: string } | null;
+  area_text: string | null;
 };
 type ApplicantRow = {
   id: string;
@@ -41,7 +42,7 @@ export default async function AdminOverview() {
   ] = await Promise.all([
     supabase
       .from("requests")
-      .select("id, contact_name, child_grade, status, created_at, area:areas(name)")
+      .select("id, contact_name, child_grade, status, created_at, area_text, area:areas(name)")
       .order("created_at", { ascending: false }),
     supabase
       .from("tutor_applicants")
@@ -181,7 +182,7 @@ export default async function AdminOverview() {
                         <Link href={`/admin/requests/${r.id}`} className="font-medium text-foreground hover:underline">
                           {r.contact_name}
                         </Link>
-                        {r.area?.name && <p className="text-xs text-muted-foreground">{r.area.name}</p>}
+                        {(r.area_text || r.area?.name) && <p className="text-xs text-muted-foreground">{r.area_text || r.area?.name}</p>}
                       </td>
                       <td className="py-3 pr-3 text-muted-foreground">{r.child_grade}</td>
                       <td className="hidden whitespace-nowrap py-3 pr-3 text-muted-foreground sm:table-cell">
@@ -275,3 +276,6 @@ function SectionHeading({ title, link }: { title: string; link: { href: string; 
     </div>
   );
 }
+
+/** Tab title: "Overview · Admin · Bright Path" (template in app/admin/layout.tsx). */
+export const metadata: import("next").Metadata = { title: "Overview" };

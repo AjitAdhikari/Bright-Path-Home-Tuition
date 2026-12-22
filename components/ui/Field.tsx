@@ -6,12 +6,15 @@ const inputBase =
 export function Label({
   children,
   hint,
+  htmlFor,
 }: {
   children: React.ReactNode;
   hint?: string;
+  /** id of the control this labels, so clicking/screen readers find it. */
+  htmlFor?: string;
 }) {
   return (
-    <label className="mb-1.5 block text-sm font-bold text-foreground">
+    <label htmlFor={htmlFor} className="mb-1.5 block text-sm font-bold text-foreground">
       {children}
       {hint && (
         <span className="ml-1 font-normal text-muted-foreground">{hint}</span>

@@ -18,7 +18,23 @@ import { submitApplication, type TutorState } from "./actions";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { Label, Input, Select, Textarea } from "@/components/ui/Field";
 import { Card } from "@/components/ui/Card";
-import { LEVELS, DOC_TYPES, AGREEMENT_VERSION } from "@/lib/constants";
+import {
+  LEVELS,
+  DOC_TYPES,
+  AGREEMENT_VERSION,
+  MAX_DOC_BYTES,
+  type DocTypeSpec,
+} from "@/lib/constants";
+import {
+  tutorSchema,
+  fieldError,
+  normalisePhone,
+  extOf,
+  LIMITS,
+  TUTOR_GENDERS,
+} from "@/lib/validation";
+import { useT } from "@/lib/i18n/client";
+import type { MessageKey } from "@/lib/i18n/dictionaries";
 import { cn } from "@/lib/utils";
 import {
   AgreementDocument,
@@ -28,12 +44,12 @@ import {
 
 const initial: TutorState = { ok: false };
 
-const STEP_LABELS = [
-  "Personal information",
-  "Teaching profile",
-  "Documents",
-  "Agreement",
-  "Verification",
+const STEP_LABELS: MessageKey[] = [
+  "tutor.step1",
+  "tutor.step2",
+  "tutor.step3",
+  "tutor.step4",
+  "tutor.step5",
 ];
 const TOTAL_STEPS = STEP_LABELS.length;
 const LAST_STEP = TOTAL_STEPS; // 5 — the Verification / submit step
@@ -41,12 +57,12 @@ const AGREEMENT_STEP = 4;
 
 const STEP_FIELDS: Record<number, string[]> = {
   1: ["full_name", "phone", "email"],
-  2: ["education", "experience_years", "areas", "levels", "bio"],
-  3: DOC_TYPES.filter((d) => d.requirement === "required").map((d) => d.type),
+  2: ["education", "experience_years", "gender", "areas", "levels", "bio"],
+  // Every document field, so a bad optional file also blocks progress.
+  3: DOC_TYPES.map((d) => d.type),
 };
 const INPUT_STEPS = [1, 2, 3];
-const AGREEMENT_ERROR =
-  "Please read and accept the agreement to continue.";
+const AGREEMENT_ERROR = "err.agreement";
 
 /** Reverse lookup: field name → step it belongs to. */
 const FIELD_STEP: Record<string, number> = Object.fromEntries(
@@ -55,15 +71,17 @@ const FIELD_STEP: Record<string, number> = Object.fromEntries(
   )
 );
 
+/** Field → i18n key (or a sentence naming a file, which t() passes through). */
 type Errors = Record<string, string>;
 
 /* ── Field error line ─────────────────────────────────────────── */
-function Msg({ error }: { error?: string }) {
+function Msg({ id, error }: { id?: string; error?: string }) {
+  const t = useT();
   if (!error) return null;
   return (
-    <p className="mt-1.5 flex items-center gap-1.5 text-sm text-destructive">
+    <p id={id} className="mt-1.5 flex items-center gap-1.5 text-sm text-destructive">
       <AlertCircle className="h-4 w-4 shrink-0" aria-hidden />
-      {error}
+      {t(error)}
     </p>
   );
 }
@@ -77,6 +95,7 @@ function Stepper({
   completed: Set<number>;
   onJump?: (n: number) => void;
 }) {
+  const t = useT();
   return (
     <ol className="flex items-center">
       {STEP_LABELS.map((label, i) => {
@@ -96,6 +115,7 @@ function Stepper({
                 onClick={() => reachable && onJump?.(n)}
                 disabled={!reachable}
                 aria-current={active ? "step" : undefined}
+                aria-label={t(label)}
                 className={cn(
                   "grid h-9 w-9 place-items-center rounded-full border-2 text-sm font-bold transition-colors",
                   reachable ? "cursor-pointer" : "cursor-not-allowed",
@@ -114,7 +134,7 @@ function Stepper({
                   active ? "text-foreground" : "text-muted-foreground"
                 )}
               >
-                {label}
+                {t(label)}
               </span>
             </div>
             {n < STEP_LABELS.length && (
@@ -133,46 +153,76 @@ function Stepper({
   );
 }
 
+/**
+ * Client-side pre-check for the files picked in one document field: allowed
+ * extension and ≤ 5 MB each. Only a convenience: the server re-checks size and
+ * the real file type from the bytes, so a renamed .exe is still rejected.
+ * Returns an error (key or sentence) or "".
+ */
+function checkPickedFiles(
+  spec: DocTypeSpec,
+  files: FileList | null | undefined,
+  t: (k: string, v?: Record<string, string | number>) => string
+): string {
+  if (!files?.length) return spec.requirement === "required" ? "err.docRequired" : "";
+  for (const f of Array.from(files)) {
+    if (!spec.exts.includes(extOf(f.name))) {
+      return t("tutor.fileType", {
+        file: f.name,
+        types: spec.exts.filter((e) => e !== "jpeg").map((e) => e.toUpperCase()).join(", "),
+      });
+    }
+    if (f.size > MAX_DOC_BYTES) return t("tutor.fileTooBig", { file: f.name });
+  }
+  return "";
+}
+
+function docNoteKey(spec: DocTypeSpec): MessageKey {
+  if (spec.type === "cv") return "doc.note.cv";
+  return spec.multiple ? "doc.note.multi" : "doc.note.single";
+}
+
 function FileField({
-  type,
-  label,
-  note,
-  accept,
-  multiple,
-  required,
+  spec,
   error,
+  onPicked,
 }: {
-  type: string;
-  label: string;
-  note: string;
-  accept: string;
-  multiple: boolean;
-  required: boolean;
+  spec: DocTypeSpec;
   error?: string;
+  onPicked: (input: HTMLInputElement) => void;
 }) {
+  const t = useT();
+  const required = spec.requirement === "required";
+  const id = `tf-${spec.type}`;
   return (
     <div>
-      <Label hint={required ? undefined : "optional"}>
-        {label} {required && <span className="text-destructive">*</span>}
+      <Label htmlFor={id} hint={required ? undefined : t("find.optional")}>
+        {t(`doc.${spec.type}`)} {required && <span className="text-destructive">*</span>}
       </Label>
       <input
+        id={id}
         type="file"
-        name={type}
-        accept={accept}
-        multiple={multiple}
+        name={spec.type}
+        accept={spec.accept}
+        multiple={spec.multiple}
         aria-invalid={!!error}
+        aria-describedby={`${id}-note${error ? ` ${id}-err` : ""}`}
+        onChange={(e) => onPicked(e.currentTarget)}
         className={cn(
           "block w-full cursor-pointer rounded-lg border bg-card text-sm text-muted-foreground transition-colors file:mr-4 file:cursor-pointer file:border-0 file:bg-muted file:px-4 file:py-2.5 file:text-sm file:font-semibold file:text-foreground hover:file:bg-border focus:outline-none focus:ring-2 focus:ring-ring/40",
           error ? "border-destructive" : "border-input focus:border-ring"
         )}
       />
-      <p className="mt-1 text-xs text-muted-foreground">{note}</p>
-      <Msg error={error} />
+      <p id={`${id}-note`} className="mt-1 text-xs text-muted-foreground">
+        {t(docNoteKey(spec))}
+      </p>
+      <Msg id={`${id}-err`} error={error} />
     </div>
   );
 }
 
 export function TutorForm() {
+  const t = useT();
   const [state, action, pending] = useActionState(submitApplication, initial);
   const [step, setStep] = useState(1);
   const [errors, setErrors] = useState<Errors>({});
@@ -182,14 +232,17 @@ export function TutorForm() {
   // generated once and kept stable for the whole session.
   const [accepted, setAccepted] = useState(false);
   const [fullName, setFullName] = useState("");
+  const [bioLen, setBioLen] = useState(0);
   const [agreementDate] = useState(() => formatAgreementDate(new Date()));
   const formRef = useRef<HTMLFormElement>(null);
+  const submittingRef = useRef(false);
 
   // Route server-side errors back to the step that actually owns the failing
   // field — never blindly to Step 1. A general error (duplicate email, a
-  // document problem, a network/server failure) is shown as a banner without
-  // moving the stepper or clearing any entered data.
+  // network/server failure) is shown as a banner without moving the stepper
+  // or clearing any entered data.
   useEffect(() => {
+    submittingRef.current = false;
     const fe = state.fieldErrors;
     if (fe && Object.keys(fe).length) {
       setErrors((prev) => {
@@ -210,81 +263,34 @@ export function TutorForm() {
         .filter((n): n is number => !!n);
       if (steps.length) setStep(Math.min(...steps));
     }
-    // No `else` — a general `state.error` leaves the active step untouched.
   }, [state]);
 
-  const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-  /** Validate one field by name against the live form; returns an error or "". */
-  function checkField(name: string): string {
+  /** Current value of a field, shaped the way the server action reads it. */
+  function valueOf(name: string): unknown {
     const form = formRef.current;
-    if (!form) return "";
-    const el = form.elements.namedItem(name) as
-      | HTMLInputElement
-      | HTMLTextAreaElement
-      | RadioNodeList
-      | null;
-
-    switch (name) {
-      case "full_name": {
-        const v = (el as HTMLInputElement)?.value.trim() ?? "";
-        return v.length < 2 ? "Please enter your full name." : "";
-      }
-      case "phone": {
-        const v = (el as HTMLInputElement)?.value.trim() ?? "";
-        return /^9\d{9}$/.test(v)
-          ? ""
-          : "Enter a valid 10-digit mobile starting with 9.";
-      }
-      case "email": {
-        const v = (el as HTMLInputElement)?.value.trim() ?? "";
-        return EMAIL_RE.test(v) ? "" : "Enter a valid email address.";
-      }
-      case "education": {
-        const v = (el as HTMLInputElement)?.value.trim() ?? "";
-        return v.length < 2 ? "Tell us your highest qualification." : "";
-      }
-      case "experience_years": {
-        const raw = (el as HTMLInputElement)?.value.trim() ?? "";
-        if (raw === "") return "";
-        const n = Number(raw);
-        return Number.isFinite(n) && n >= 0 && n <= 50
-          ? ""
-          : "Enter a number between 0 and 50.";
-      }
-      case "areas": {
-        const v = (el as HTMLInputElement)?.value.trim() ?? "";
-        return v.length < 2 ? "Where can you travel to teach?" : "";
-      }
-      case "bio": {
-        const v = (el as HTMLTextAreaElement)?.value.trim() ?? "";
-        return v.length < 20
-          ? "A few sentences (at least 20 characters) helps parents trust you."
-          : "";
-      }
-      case "levels": {
-        const checked = form.querySelectorAll(
-          'input[name="levels"]:checked'
-        ).length;
-        return checked === 0 ? "Choose at least one level you teach." : "";
-      }
-      default: {
-        // Required document fields.
-        const spec = DOC_TYPES.find((d) => d.type === name);
-        if (spec) {
-          const input = form.elements.namedItem(name) as HTMLInputElement | null;
-          const has = (input?.files?.length ?? 0) > 0;
-          return has ? "" : `Please upload your ${spec.label}.`;
-        }
-        return "";
-      }
+    if (!form) return undefined;
+    if (name === "levels") {
+      return Array.from(
+        form.querySelectorAll<HTMLInputElement>('input[name="levels"]:checked')
+      ).map((i) => i.value);
     }
+    const el = form.elements.namedItem(name) as HTMLInputElement | HTMLSelectElement | null;
+    return el?.value ?? "";
   }
 
-  /** Pure validity check for a step — no state changes, no focus. Used to keep
-   *  the "completed" markers honest without disturbing the UI. Step 4 is valid
-   *  only when the agreement checkbox is checked; Step 5 (verification) has no
-   *  blocking fields of its own. */
+  /** Validate one field. Text fields use the SAME zod schema as the server. */
+  function checkField(name: string): string {
+    const spec = DOC_TYPES.find((d) => d.type === name);
+    if (spec) {
+      const input = formRef.current?.elements.namedItem(name) as HTMLInputElement | null;
+      return checkPickedFiles(spec, input?.files, t);
+    }
+    return fieldError(tutorSchema, name, valueOf(name));
+  }
+
+  /** Pure validity check for a step — no state changes, no focus. Step 4 is
+   *  valid only when the agreement checkbox is checked; Step 5 (verification)
+   *  has no blocking fields of its own. */
   function stepIsValid(n: number): boolean {
     if (n === AGREEMENT_STEP) return accepted;
     if (n === LAST_STEP) return true;
@@ -386,8 +392,6 @@ export function TutorForm() {
       setStep(target);
       return;
     }
-    // Validate every step between the current one and the target, including the
-    // agreement step, so the stepper can never bypass acceptance or validation.
     const range: number[] = [];
     for (let k = step; k < target; k++) range.push(k);
     const { firstStep, firstField } = runValidation(range);
@@ -400,14 +404,12 @@ export function TutorForm() {
   }
 
   /**
-   * The ONE place the form is allowed to actually submit. Because there is a
-   * single <form>, pressing Enter (or any implicit submit) on an earlier step
-   * would otherwise run the final-submit validation (incl. Step 3's CV) while
-   * the user is on Step 1. So: on steps 1–2, Enter only advances the current
-   * step; only Step 3 may submit, and only once every input step is valid.
+   * The ONE place the form is allowed to actually submit. Pressing Enter on an
+   * earlier step only advances that step; only the last step may submit, and
+   * only once every input step and the agreement are valid.
    */
   function onFormSubmit(e: React.FormEvent<HTMLFormElement>) {
-    if (pending) {
+    if (pending || submittingRef.current) {
       e.preventDefault();
       return;
     }
@@ -416,15 +418,14 @@ export function TutorForm() {
       goNext();
       return;
     }
-    // Final step (Verification): validate every input step AND the agreement
-    // acceptance; block + navigate on the first invalid one. Only a fully valid,
-    // agreement-accepted form reaches the server action.
     const { firstStep, firstField } = runValidation([...INPUT_STEPS, AGREEMENT_STEP]);
     if (firstStep) {
       e.preventDefault();
       setStep(firstStep);
       focusField(firstField);
+      return;
     }
+    submittingRef.current = true;
   }
 
   /** Clear a field's error as the user edits it, and drop the step's completed
@@ -432,9 +433,10 @@ export function TutorForm() {
   function clearOnInput(e: React.FormEvent) {
     const target = e.target as HTMLInputElement;
     const name = target?.name;
-    if (!name) return;
+    if (!name || target.type === "file") return; // files: see onFilePicked
     // Keep the agreement's displayed teacher name in sync with Step 1 live.
     if (name === "full_name") setFullName(target.value);
+    if (name === "bio") setBioLen(target.value.length);
     if (errors[name]) {
       setErrors((prev) => {
         const nextErrors = { ...prev };
@@ -446,6 +448,24 @@ export function TutorForm() {
     if (owningStep && completed.has(owningStep) && !stepIsValid(owningStep)) {
       markCompleted(owningStep, false);
     }
+  }
+
+  /** Check files as soon as they're picked; clear a rejected pick so a bad
+   *  file can't ride along to the server unnoticed. */
+  function onFilePicked(input: HTMLInputElement) {
+    const spec = DOC_TYPES.find((d) => d.type === input.name);
+    if (!spec) return;
+    let err = checkPickedFiles(spec, input.files, t);
+    // An empty optional field is fine; an empty required one is reported on Next.
+    if (err === "err.docRequired") err = "";
+    if (err) input.value = "";
+    setErrors((prev) => {
+      const next = { ...prev };
+      if (err) next[spec.type] = err;
+      else delete next[spec.type];
+      return next;
+    });
+    if (err) markCompleted(3, false);
   }
 
   /** Toggle agreement acceptance. Checking clears the error and marks Step 4
@@ -463,7 +483,19 @@ export function TutorForm() {
     }
   }
 
-  /* ── Step 4: submitted → verification / tracking ─────────────── */
+  /** "+977 98-1234 5678" → "9812345678" once the field loses focus. */
+  function tidyPhone(e: React.FocusEvent<HTMLInputElement>) {
+    const n = normalisePhone(e.target.value);
+    if (n !== e.target.value) e.target.value = n;
+  }
+
+  const a11y = (name: string) => ({
+    id: `tf-${name}`,
+    "aria-invalid": !!errors[name],
+    "aria-describedby": errors[name] ? `tf-${name}-err` : undefined,
+  });
+
+  /* ── Submitted → verification / tracking ─────────────────────── */
   if (state.ok) {
     return (
       <div className="space-y-6">
@@ -472,48 +504,35 @@ export function TutorForm() {
           <div className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-primary/15 text-primary">
             <PartyPopper className="h-7 w-7" aria-hidden />
           </div>
-          <h2 className="mt-4 text-2xl font-bold text-foreground">
-            Your application has been submitted!
-          </h2>
-          <p className="mx-auto mt-2 max-w-md text-muted-foreground">
-            Thank you for applying to become a tutor at Bright Path Home Tuition.
-            Your application and documents are now{" "}
-            <strong>pending admin verification</strong>.
-          </p>
+          <h2 className="mt-4 text-2xl font-bold text-foreground">{t("tutor.doneTitle")}</h2>
+          <p className="mx-auto mt-2 max-w-md text-muted-foreground">{t("tutor.doneLead")}</p>
           {state.applicationNumber && (
             <p className="mx-auto mt-4 inline-block rounded-lg bg-muted px-4 py-2 font-mono text-sm font-semibold text-foreground">
-              Application ID: {state.applicationNumber}
+              {t("tutor.appId")}: {state.applicationNumber}
             </p>
           )}
 
           <ul className="mx-auto mt-6 max-w-sm space-y-3 text-left">
             <li className="flex items-start gap-3 text-sm">
               <Search className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />
-              <span className="text-muted-foreground">
-                Our team verifies your documents and qualifications.
-              </span>
+              <span className="text-muted-foreground">{t("tutor.done1")}</span>
             </li>
             <li className="flex items-start gap-3 text-sm">
               <Mail className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />
-              <span className="text-muted-foreground">
-                When approved, you&apos;ll get an email with a link to set your
-                password.
-              </span>
+              <span className="text-muted-foreground">{t("tutor.done2")}</span>
             </li>
             <li className="flex items-start gap-3 text-sm">
               <Clock className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />
-              <span className="text-muted-foreground">
-                Only after approval can you log in to your Teacher Dashboard.
-              </span>
+              <span className="text-muted-foreground">{t("tutor.done3")}</span>
             </li>
           </ul>
 
           <div className="mt-6 flex flex-wrap justify-center gap-3">
             <ButtonLink href="/application-status">
-              Track my application <ArrowRight className="h-4 w-4" aria-hidden />
+              {t("tutor.track")} <ArrowRight className="h-4 w-4" aria-hidden />
             </ButtonLink>
             <ButtonLink href="/login" variant="outline">
-              Go to login
+              {t("tutor.goLogin")}
             </ButtonLink>
           </div>
         </Card>
@@ -523,14 +542,14 @@ export function TutorForm() {
 
   const invalidCount = STEP_FIELDS[step]?.filter((f) => errors[f]).length ?? 0;
 
-  /* ── Steps 1–3: the wizard ───────────────────────────────────── */
+  /* ── Steps 1–5: the wizard ───────────────────────────────────── */
   return (
     <div className="space-y-6">
       <Stepper step={step} completed={completed} onJump={goToStep} />
 
       <div className="flex justify-end">
         <ButtonLink href="/application-status" variant="ghost" size="sm">
-          <Search className="h-4 w-4" aria-hidden /> Track my application
+          <Search className="h-4 w-4" aria-hidden /> {t("tutor.track")}
         </ButtonLink>
       </div>
 
@@ -544,16 +563,21 @@ export function TutorForm() {
         className="space-y-6"
       >
         {state.error && (
-          <div className="flex items-center gap-2 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+          <div
+            role="alert"
+            className="flex items-center gap-2 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+          >
             <AlertCircle className="h-4 w-4 shrink-0" aria-hidden />
-            {state.error}
+            {t(state.error)}
           </div>
         )}
         {invalidCount > 0 && (
-          <div className="flex items-center gap-2 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+          <div
+            role="alert"
+            className="flex items-center gap-2 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+          >
             <AlertCircle className="h-4 w-4 shrink-0" aria-hidden />
-            Please fix the highlighted field{invalidCount > 1 ? "s" : ""} to
-            continue.
+            {invalidCount > 1 ? t("find.fixMany") : t("find.fixOne")}
           </div>
         )}
 
@@ -561,23 +585,45 @@ export function TutorForm() {
         <div className={cn(step !== 1 && "hidden")}>
           <Card className="space-y-5">
             <h3 className="text-sm font-bold uppercase tracking-wide text-muted-foreground">
-              About you
+              {t("tutor.aboutYou")}
             </h3>
             <div className="grid gap-5 sm:grid-cols-2">
               <div>
-                <Label>Full name</Label>
-                <Input name="full_name" autoComplete="name" placeholder="As on your citizenship" aria-invalid={!!errors.full_name} />
-                <Msg error={errors.full_name} />
+                <Label htmlFor="tf-full_name">{t("tutor.fullName")}</Label>
+                <Input
+                  name="full_name"
+                  autoComplete="name"
+                  maxLength={LIMITS.nameMax}
+                  placeholder={t("tutor.fullNamePh")}
+                  {...a11y("full_name")}
+                />
+                <Msg id="tf-full_name-err" error={errors.full_name} />
               </div>
               <div>
-                <Label>Mobile number</Label>
-                <Input name="phone" type="tel" inputMode="numeric" maxLength={10} autoComplete="tel" placeholder="98XXXXXXXX" aria-invalid={!!errors.phone} />
-                <Msg error={errors.phone} />
+                <Label htmlFor="tf-phone">{t("tutor.mobile")}</Label>
+                <Input
+                  name="phone"
+                  type="tel"
+                  inputMode="tel"
+                  maxLength={LIMITS.phoneInputMax}
+                  autoComplete="tel"
+                  placeholder="98XXXXXXXX"
+                  onBlur={tidyPhone}
+                  {...a11y("phone")}
+                />
+                <Msg id="tf-phone-err" error={errors.phone} />
               </div>
               <div className="sm:col-span-2">
-                <Label hint="we email you here about your application">Email</Label>
-                <Input name="email" type="email" autoComplete="email" placeholder="you@example.com" aria-invalid={!!errors.email} />
-                <Msg error={errors.email} />
+                <Label htmlFor="tf-email" hint={t("tutor.emailHint")}>{t("tutor.email")}</Label>
+                <Input
+                  name="email"
+                  type="email"
+                  autoComplete="email"
+                  maxLength={254}
+                  placeholder="you@example.com"
+                  {...a11y("email")}
+                />
+                <Msg id="tf-email-err" error={errors.email} />
               </div>
             </div>
           </Card>
@@ -586,35 +632,53 @@ export function TutorForm() {
         {/* Step 2 — Teaching profile */}
         <div className={cn(step !== 2 && "hidden")}>
           <Card className="space-y-5">
-            <h3 className="text-sm font-bold uppercase tracking-wide text-muted-foreground">Teaching profile</h3>
+            <h3 className="text-sm font-bold uppercase tracking-wide text-muted-foreground">
+              {t("tutor.profile")}
+            </h3>
             <div className="grid gap-5 sm:grid-cols-2">
               <div>
-                <Label>Highest qualification</Label>
-                <Input name="education" placeholder="e.g. BSc, Tribhuvan University" aria-invalid={!!errors.education} />
-                <Msg error={errors.education} />
+                <Label htmlFor="tf-education">{t("tutor.education")}</Label>
+                <Input name="education" maxLength={200} placeholder={t("tutor.educationPh")} {...a11y("education")} />
+                <Msg id="tf-education-err" error={errors.education} />
               </div>
               <div>
-                <Label hint="years">Experience</Label>
-                <Input name="experience_years" type="number" inputMode="numeric" min={0} max={50} placeholder="3" aria-invalid={!!errors.experience_years} />
-                <Msg error={errors.experience_years} />
+                <Label htmlFor="tf-experience_years" hint={t("tutor.years")}>{t("tutor.experience")}</Label>
+                <Input
+                  name="experience_years"
+                  type="number"
+                  inputMode="decimal"
+                  min={0}
+                  max={50}
+                  step={0.5}
+                  placeholder="3"
+                  {...a11y("experience_years")}
+                />
+                <Msg id="tf-experience_years-err" error={errors.experience_years} />
               </div>
               <div>
-                <Label>Gender</Label>
-                <Select name="gender" defaultValue="Male">
-                  <option>Male</option>
-                  <option>Female</option>
-                  <option>Other</option>
+                <Label htmlFor="tf-gender">{t("tutor.gender")}</Label>
+                {/* Empty placeholder so "required" actually fires (QA BT-04). */}
+                <Select name="gender" defaultValue="" {...a11y("gender")}>
+                  <option value="" disabled>
+                    {t("tutor.genderPh")}
+                  </option>
+                  {TUTOR_GENDERS.map((g) => (
+                    <option key={g} value={g}>
+                      {t(`opt.${g}`)}
+                    </option>
+                  ))}
                 </Select>
+                <Msg id="tf-gender-err" error={errors.gender} />
               </div>
               <div>
-                <Label>Areas you can travel to</Label>
-                <Input name="areas" placeholder="e.g. Baneshwor, Koteshwor" aria-invalid={!!errors.areas} />
-                <Msg error={errors.areas} />
+                <Label htmlFor="tf-areas">{t("tutor.areas")}</Label>
+                <Input name="areas" maxLength={300} placeholder={t("tutor.areasPh")} {...a11y("areas")} />
+                <Msg id="tf-areas-err" error={errors.areas} />
               </div>
             </div>
 
-            <div>
-              <Label>Levels you teach</Label>
+            <fieldset aria-describedby={errors.levels ? "tf-levels-err" : undefined}>
+              <legend className="mb-1.5 block text-sm font-bold text-foreground">{t("tutor.levels")}</legend>
               <div className="flex flex-wrap gap-2">
                 {LEVELS.map((l) => (
                   <label
@@ -622,17 +686,35 @@ export function TutorForm() {
                     className="cursor-pointer rounded-full border border-border bg-card px-3.5 py-1.5 text-sm text-muted-foreground transition-colors hover:border-primary/50 has-[:checked]:border-primary has-[:checked]:bg-primary/10 has-[:checked]:text-primary has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring"
                   >
                     <input type="checkbox" name="levels" value={l} className="sr-only" />
-                    {l}
+                    {t(`opt.${l}`)}
                   </label>
                 ))}
               </div>
-              <Msg error={errors.levels} />
-            </div>
+              <Msg id="tf-levels-err" error={errors.levels} />
+            </fieldset>
 
             <div>
-              <Label hint="parents read this first">Short bio</Label>
-              <Textarea name="bio" placeholder="Tell parents how you teach and what makes students comfortable with you." aria-invalid={!!errors.bio} />
-              <Msg error={errors.bio} />
+              <Label htmlFor="tf-bio" hint={t("tutor.bioHint")}>{t("tutor.bio")}</Label>
+              <Textarea
+                name="bio"
+                maxLength={LIMITS.bioMax}
+                placeholder={t("tutor.bioPh")}
+                {...a11y("bio")}
+              />
+              <div className="mt-1 flex items-start justify-between gap-3">
+                <Msg id="tf-bio-err" error={errors.bio} />
+                <p
+                  className={cn(
+                    "ml-auto text-xs tabular-nums",
+                    bioLen > 0 && (bioLen < LIMITS.bioMin || bioLen >= LIMITS.bioMax)
+                      ? "text-destructive"
+                      : "text-muted-foreground"
+                  )}
+                  aria-live="polite"
+                >
+                  {t("find.chars", { n: bioLen, max: LIMITS.bioMax })}
+                </p>
+              </div>
             </div>
           </Card>
         </div>
@@ -643,47 +725,35 @@ export function TutorForm() {
             <div className="flex items-center gap-2">
               <Paperclip className="h-4 w-4 text-muted-foreground" aria-hidden />
               <h3 className="text-sm font-bold uppercase tracking-wide text-muted-foreground">
-                Verification documents
+                {t("tutor.docs")}
               </h3>
             </div>
-            <p className="-mt-2 text-sm text-muted-foreground">
-              Upload directly here — no account needed. Only Bright Path admins
-              can see these. Max 5 MB per file. Fields marked{" "}
-              <span className="text-destructive">*</span> are required.
-            </p>
+            <p className="-mt-2 text-sm text-muted-foreground">{t("tutor.docsLead")}</p>
             <div className="grid gap-5">
               {DOC_TYPES.map((spec) => (
                 <FileField
                   key={spec.type}
-                  type={spec.type}
-                  label={spec.label}
-                  note={spec.note}
-                  accept={spec.accept}
-                  multiple={spec.multiple}
-                  required={spec.requirement === "required"}
+                  spec={spec}
                   error={errors[spec.type]}
+                  onPicked={onFilePicked}
                 />
               ))}
             </div>
           </Card>
         </div>
 
-        {/* Step 4 — Agreement & terms acceptance */}
+        {/* Step 4 — Agreement & terms acceptance (legal text: English only for now) */}
         <div className={cn(step !== 4 && "hidden")}>
           <Card className="space-y-5">
             <div className="flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-muted-foreground" aria-hidden />
               <h3 className="text-sm font-bold uppercase tracking-wide text-muted-foreground">
-                Agreement &amp; terms acceptance
+                {t("tutor.agreementTitle")}
               </h3>
             </div>
-            <p className="-mt-2 text-sm text-muted-foreground">
-              Please read the full agreement below. Your name and the date are
-              filled in automatically from the details you entered. You must
-              accept the agreement to continue to the final step.
-            </p>
+            <p className="-mt-2 text-sm text-muted-foreground">{t("tutor.agreementLead")}</p>
 
-            <div className="max-h-[32rem] overflow-y-auto rounded-xl border border-border bg-muted/30 p-1">
+            <div lang="en" className="max-h-[32rem] overflow-y-auto rounded-xl border border-border bg-muted/30 p-1">
               <AgreementDocument teacherName={fullName} date={agreementDate} />
             </div>
 
@@ -707,7 +777,7 @@ export function TutorForm() {
                 aria-invalid={!!errors.agreement}
                 className="mt-0.5 h-5 w-5 shrink-0 rounded border-input text-primary accent-primary focus:ring-2 focus:ring-ring"
               />
-              <span className="text-sm text-foreground">{AGREEMENT_CHECKBOX_LABEL}</span>
+              <span lang="en" className="text-sm text-foreground">{AGREEMENT_CHECKBOX_LABEL}</span>
             </label>
             <Msg error={errors.agreement} />
           </Card>
@@ -719,29 +789,26 @@ export function TutorForm() {
             <div className="flex items-center gap-2">
               <FileCheck2 className="h-4 w-4 text-muted-foreground" aria-hidden />
               <h3 className="text-sm font-bold uppercase tracking-wide text-muted-foreground">
-                Verification &amp; submit
+                {t("tutor.verifyTitle")}
               </h3>
             </div>
-            <p className="-mt-2 text-sm text-muted-foreground">
-              Review your details below, then submit. Our team verifies every
-              application and its documents before approving a tutor — you&apos;ll
-              get an email once a decision is made.
-            </p>
+            <p className="-mt-2 text-sm text-muted-foreground">{t("tutor.verifyLead")}</p>
 
             <dl className="grid gap-3 rounded-xl border border-border bg-muted/30 p-4 text-sm sm:grid-cols-2">
               <div>
-                <dt className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Name</dt>
+                <dt className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t("tutor.name")}</dt>
                 <dd className="font-medium text-foreground">{fullName.trim() || "—"}</dd>
               </div>
               <div>
-                <dt className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Agreement</dt>
+                <dt className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t("tutor.agreement")}</dt>
                 <dd className="flex items-center gap-1.5 font-medium text-foreground">
                   {accepted ? (
                     <>
-                      <Check className="h-4 w-4 text-primary" aria-hidden /> Accepted on {agreementDate}
+                      <Check className="h-4 w-4 text-primary" aria-hidden />{" "}
+                      {t("tutor.acceptedOn", { date: agreementDate })}
                     </>
                   ) : (
-                    <span className="text-destructive">Not accepted yet</span>
+                    <span className="text-destructive">{t("tutor.notAccepted")}</span>
                   )}
                 </dd>
               </div>
@@ -750,7 +817,7 @@ export function TutorForm() {
             {!accepted && (
               <div className="flex items-center gap-2 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
                 <AlertCircle className="h-4 w-4 shrink-0" aria-hidden />
-                You must accept the agreement in the previous step before submitting.
+                {t("tutor.mustAccept")}
               </div>
             )}
           </Card>
@@ -761,11 +828,11 @@ export function TutorForm() {
         <input type="hidden" name="agreement_version" value={AGREEMENT_VERSION} />
         <input type="hidden" name="agreement_date" value={agreementDate} />
 
-        {/* Nav controls */}
-        <div className="flex items-center justify-between gap-3">
+        {/* Nav controls. data-wa-avoid keeps the floating WhatsApp button off them on phones. */}
+        <div data-wa-avoid className="flex items-center justify-between gap-3">
           {step > 1 ? (
             <Button type="button" variant="outline" onClick={() => setStep((s) => s - 1)}>
-              <ArrowLeft className="h-4 w-4" aria-hidden /> Back
+              <ArrowLeft className="h-4 w-4" aria-hidden /> {t("find.back")}
             </Button>
           ) : (
             <span />
@@ -781,19 +848,22 @@ export function TutorForm() {
               onClick={goNext}
               disabled={pending || (step === AGREEMENT_STEP && !accepted)}
             >
-              Next <ArrowRight className="h-4 w-4" aria-hidden />
+              {t("find.next")} <ArrowRight className="h-4 w-4" aria-hidden />
             </Button>
           ) : (
-            <Button key="submit-btn" type="submit" size="lg" disabled={pending || !accepted}>
-              {pending ? "Submitting…" : "Submit application"}
+            <Button
+              key="submit-btn"
+              type="submit"
+              size="lg"
+              disabled={pending || !accepted}
+              aria-busy={pending || undefined}
+            >
+              {pending ? t("tutor.submitting") : t("tutor.submit")}
             </Button>
           )}
         </div>
 
-        <p className="text-center text-xs text-muted-foreground">
-          By submitting you agree to Bright Path&apos;s tutor terms and code of
-          conduct. Submitting does not guarantee approval.
-        </p>
+        <p className="text-center text-xs text-muted-foreground">{t("tutor.footer")}</p>
       </form>
     </div>
   );

@@ -444,6 +444,15 @@
   body {
     font-feature-settings: "liga" 1, "calt" 1;
   }
+  /* Nepali (EN · नेपाली toggle): Devanagari first, Latin faces as fallback
+     for brand names, numbers and untranslated strings. */
+  html:lang(ne) {
+    font-family: var(--font-devanagari), var(--font-sans);
+  }
+  html:lang(ne) :is(h1, h2, h3, h4, h5, h6) {
+    font-family: var(--font-devanagari), var(--font-heading);
+    letter-spacing: 0;
+  }
 
   @media (prefers-reduced-motion: reduce) {
     *,

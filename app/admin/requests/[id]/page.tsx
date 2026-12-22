@@ -22,6 +22,8 @@ type RequestRow = {
   budget: number | null;
   gender_pref: string;
   full_address: string | null;
+  area_text: string | null;
+  notes: string | null;
   status: CaseStatus;
   created_at: string;
   area: { name: string } | null;
@@ -41,7 +43,7 @@ export default async function CaseDetail({
   const { data } = await supabase
     .from("requests")
     .select(
-      "id, contact_name, phone, child_grade, board, mode, budget, gender_pref, full_address, status, created_at, area:areas(name), request_subjects(subjects(name))"
+      "id, contact_name, phone, child_grade, board, mode, budget, gender_pref, full_address, area_text, notes, status, created_at, area:areas(name), request_subjects(subjects(name))"
     )
     .eq("id", id)
     .maybeSingle();
@@ -87,7 +89,7 @@ export default async function CaseDetail({
   if (tutorIds.length) {
     const { data: tpData } = await supabase
       .from("tutor_profiles")
-      .select("user_id, verification_status, experience_years, education, profiles(full_name)")
+      .select("user_id, verification_status, experience_years, education, profiles!tutor_profiles_user_id_fkey(full_name)")
       .in("user_id", tutorIds);
     for (const row of (tpData ?? []) as Array<{
       user_id: string;
@@ -170,22 +172,47 @@ export default async function CaseDetail({
               label={CASE_STATUS_LABEL[request.status]}
             />
           </div>
+          {/* Everything the parent typed. All values render as React text
+              nodes (escaped), never as HTML — no dangerouslySetInnerHTML. */}
           <dl className="mt-5 grid grid-cols-1 gap-4 text-sm sm:grid-cols-2">
             <Detail k="Phone" v={request.phone} />
-            <Detail k="Area" v={request.area?.name ?? "—"} />
-            <Detail k="Budget" v={request.budget ? npr(request.budget) : "—"} />
+            <Detail k="Mode" v={request.mode === "online" ? "Online" : "Home"} />
+            <Detail k="Class / level" v={request.child_grade} />
+            <Detail k="School board" v={request.board ?? "—"} />
+            <Detail k="Subjects" v={subjects || "—"} />
+            <Detail k="Budget" v={request.budget ? `${npr(request.budget)}/mo` : "—"} />
             <Detail
-              k="Preferred"
-              v={`${
-                request.gender_pref === "any"
-                  ? "Any gender"
-                  : request.gender_pref
-              }`}
+              k="Area / tole"
+              v={request.area_text || request.area?.name || "—"}
+              note={
+                request.mode === "home" && !request.area
+                  ? "Not one of our listed areas: no automatic matches, so hand-pick tutors."
+                  : undefined
+              }
             />
-            {request.full_address && (
-              <Detail k="Address" v={request.full_address} />
-            )}
+            <Detail
+              k="Tutor gender preference"
+              v={
+                request.gender_pref === "any"
+                  ? "Any"
+                  : request.gender_pref.charAt(0).toUpperCase() + request.gender_pref.slice(1)
+              }
+            />
+            <div className="sm:col-span-2">
+              <Detail k="Full address (admin only)" v={request.full_address || "—"} />
+            </div>
           </dl>
+
+          <div className="mt-5 border-t border-border pt-4">
+            <p className="text-sm text-muted-foreground">Parent&apos;s notes (&quot;Anything else?&quot;)</p>
+            {request.notes ? (
+              <p className="mt-1 whitespace-pre-wrap break-words text-sm text-foreground">
+                {request.notes}
+              </p>
+            ) : (
+              <p className="mt-1 text-sm text-muted-foreground">None</p>
+            )}
+          </div>
         </Card>
 
         {/* Shortlist tutors */}
@@ -327,11 +354,15 @@ export default async function CaseDetail({
   );
 }
 
-function Detail({ k, v }: { k: string; v: string }) {
+function Detail({ k, v, note }: { k: string; v: string; note?: string }) {
   return (
     <div>
       <dt className="text-muted-foreground">{k}</dt>
-      <dd className="font-medium text-foreground">{v}</dd>
+      <dd className="break-words font-medium text-foreground">{v}</dd>
+      {note && <dd className="mt-0.5 text-xs text-warning">{note}</dd>}
     </div>
   );
 }
+
+/** Tab title: "Case details · Admin · Bright Path" (template in app/admin/layout.tsx). */
+export const metadata: import("next").Metadata = { title: "Case details" };

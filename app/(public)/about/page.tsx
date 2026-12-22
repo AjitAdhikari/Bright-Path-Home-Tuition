@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { Card, Badge } from "@/components/ui/Card";
 import { ButtonLink } from "@/components/ui/Button";
-import { SITE } from "@/lib/constants";
+import { SITE, whatsappHref } from "@/lib/constants";
 
 export const metadata: Metadata = {
   title: "About & contact",
@@ -42,7 +42,9 @@ export default function AboutPage() {
         </p>
         <div className="mt-5 grid gap-3 sm:grid-cols-2">
           <a
-            href={`https://wa.me/${SITE.whatsapp}`}
+            href={whatsappHref()}
+            target="_blank"
+            rel="noopener noreferrer"
             className="flex items-center gap-3 rounded-xl border border-ink-200 p-4 transition-colors hover:border-brand-400"
           >
             <span className="grid h-10 w-10 place-items-center rounded-full bg-green-100 text-green-700">💬</span>

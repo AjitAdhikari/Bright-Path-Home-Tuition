@@ -150,3 +150,6 @@ function Stat({
     </div>
   );
 }
+
+/** Tab title: "Payments · Admin · Bright Path" (template in app/admin/layout.tsx). */
+export const metadata: import("next").Metadata = { title: "Payments" };
